@@ -2767,33 +2767,22 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
 
 /* ===== Kitchen Assistant ===== */
 .kitchen-fab {
-  position: fixed;
-  right: 24px;
-  bottom: max(68px, calc(env(safe-area-inset-bottom) + 56px));
-  z-index: 240;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--clay-deep);
-  border-radius: 24px;
-  background: var(--clay);
-  color: #fff;
-  box-shadow: var(--shadow-lg);
-  cursor: pointer;
-  font: 600 0.82rem var(--font-body);
-  transition: transform 0.2s var(--ease-out), background 0.2s var(--ease-out);
-}
-.kitchen-fab:hover { background: var(--clay-deep); transform: translateY(-2px); }
-.kitchen-fab:focus-visible { outline: 2px solid var(--bloom); outline-offset: 3px; }
-.kitchen-fab.is-compact {
-  width: 44px;
-  padding: 0;
   justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--clay-deep);
+  cursor: pointer;
+  font: 600 .8rem var(--font-body);
+  transition: background .2s var(--ease-out), border-color .2s var(--ease-out);
 }
-.kitchen-fab.is-compact > span:last-child { display: none; }
-.history-modal-open .kitchen-fab { display: none; }
+.kitchen-fab:hover { background: var(--primary-ghost); border-color: var(--clay); }
+.kitchen-fab:focus-visible { outline: 2px solid var(--clay); outline-offset: 3px; }
 .kitchen-fab-icon { display: inline-flex; }
 .kitchen-fab-icon svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .kitchen-assistant[hidden] { display: none; }
@@ -3153,12 +3142,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .history-section { padding: 14px 12px; }
   .history-timeline-item { grid-template-columns: 7px 72px minmax(0, 1fr) 30px; gap: 7px; }
   .history-rank-row { grid-template-columns: 17px minmax(75px, 110px) minmax(40px, 1fr) 34px; gap: 5px; }
-  .kitchen-fab {
-    right: 12px;
-    bottom: max(56px, calc(env(safe-area-inset-bottom) + 46px));
-    min-height: 42px;
-    padding: 0 13px;
-  }
   .kitchen-drawer { width: 100%; border-left: 0; }
   .kitchen-drawer-header { padding: 14px 14px 11px; }
   .kitchen-context-bar { align-items: flex-start; flex-direction: column; gap: 3px; padding: 9px 14px; }

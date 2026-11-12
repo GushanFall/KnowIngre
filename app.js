@@ -23,6 +23,9 @@ function getData() {
 
 // ===== SVG Icons =====
 const I = {
+  leaf: '<svg width="14" height="14" viewBox="0 0 24 24"><path d="M20 4c-9-2-16 2-16 8a7 7 0 0 0 7 7c6 0 10-6 9-15Z"/><path d="M4 20 15 9"/></svg>',
+  clock: '<svg width="14" height="14" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  warning: '<svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v4m0 3v1"/></svg>',
   plus: '<svg width="14" height="14" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>',
   xmark: '<svg width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
@@ -177,8 +180,9 @@ function updateTabIndicator() {
 document.querySelectorAll('.tab').forEach(t => {
   t.addEventListener('click', () => {
     currentTab = t.dataset.tab;
-    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(x => { x.classList.remove('active'); x.removeAttribute('aria-current'); });
     t.classList.add('active');
+    t.setAttribute('aria-current', 'page');
     document.querySelectorAll('.tab-panel').forEach(x => x.classList.remove('active'));
     document.getElementById('panel-' + currentTab).classList.add('active');
     updateTabIndicator();
@@ -192,16 +196,7 @@ function renderCurrentTab() {
   else if (currentTab === 'menu') renderMenu();
   else if (currentTab === 'history') renderHistory();
   updateStats();
-  updateKitchenFabMode();
 }
-
-function updateKitchenFabMode() {
-  const button = document.getElementById('btnKitchenAssistant');
-  if (!button) return;
-  button.classList.toggle('is-compact', currentTab === 'menu' || (currentTab === 'history' && window.scrollY > 160));
-}
-
-window.addEventListener('scroll', updateKitchenFabMode, { passive: true });
 
 // ===== Stats =====
 function updateStats() {
@@ -1301,25 +1296,24 @@ function recipeCardHtml(r, ctx) {
   const missing = countMissingIngredients(r.ingredients, ctx.lookup);
   return `
     <div class="recipe-card${inMenu ? ' in-menu' : ''}" data-id="${escAttr(r.id)}">
-      ${inMenu ? '<button class="card-menu-badge" data-menu-remove-card="' + escAttr(r.id) + '" title="点击从今日菜单移除">' + iconSvg('menu', 'icon-sm') + ' 今日菜单 ' + iconSvg('xmark', 'icon-sm') + '</button>' : ''}
-      <div class="card-name">${esc(r.name)}</div>
+      <h3 class="card-name"><button type="button" data-recipe-view="${escAttr(r.id)}">${esc(r.name)}</button></h3>
       <div class="card-tags">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
       <div class="card-meta">
-        <span>🥬 ${r.ingredients.length}种食材</span>
-        <span>📝 ${r.steps.length}步</span>
-        ${missing > 0 ? `<span class="card-meta__missing" title="库存中缺少的主食材">缺 ${missing} 样</span>` : '<span class="card-meta__ready" title="主食材齐全">✓ 食材齐</span>'}
+        <span>${iconSvg('leaf', 'icon-sm')} ${r.ingredients.length} 种食材</span>
+        <span>${iconSvg('menu', 'icon-sm')} ${r.steps.length} 步</span>
+        ${missing > 0 ? `<span class="card-meta__missing" title="库存中缺少的主食材">缺 ${missing} 样</span>` : '<span class="card-meta__ready" title="库存中已收录主食材，具体用量在做完时核对">主食材在库</span>'}
       </div>
       <div class="card-meta" style="margin-top:4px">
-        <span>${stars}</span>
+        <span class="card-rating" role="img" aria-label="评分 ${r.rating || 0} 分，满分 5 分">${stars}</span>
         <span>${cookedText}</span>
       </div>
       <div class="card-footer">
-        <span class="card-hint">点击查看详情 →</span>
+        <span class="card-hint">${inMenu ? `${iconSvg('check', 'icon-sm')} 已在菜单` : '留给下一餐'}</span>
         <div style="display:flex;gap:4px;align-items:center">
-          <button class="btn btn-xs" data-sync-recipe="${escAttr(r.id)}" title="${ctx.scope === 'family' ? '同步到个人' : '同步到家庭'}" style="border-color:var(--stone-dark);color:var(--text-muted)">${iconSvg('sync', 'icon-sm')}</button>
+          <button class="btn btn-xs" data-sync-recipe="${escAttr(r.id)}" aria-label="${ctx.scope === 'family' ? '同步到个人' : '同步到家庭'}：${escAttr(r.name)}" title="${ctx.scope === 'family' ? '同步到个人' : '同步到家庭'}">${iconSvg('sync', 'icon-sm')}</button>
           ${inMenu
-            ? `<button class="btn btn-xs" data-menu-remove-card="${escAttr(r.id)}" style="border-color:var(--bloom);color:var(--bloom);background:var(--bloom-ghost)">${iconSvg('menu', 'icon-sm')} 移出</button>`
-            : `<button class="btn btn-xs btn-primary" data-menu-add="${escAttr(r.id)}">${iconSvg('plus', 'icon-sm')} 加入</button>`
+            ? `<button class="btn btn-xs" data-menu-remove-card="${escAttr(r.id)}" aria-label="将${escAttr(r.name)}移出今日菜单">${iconSvg('xmark', 'icon-sm')} 移出菜单</button>`
+            : `<button class="btn btn-xs btn-primary" data-menu-add="${escAttr(r.id)}">${iconSvg('plus', 'icon-sm')} 加入菜单</button>`
           }
         </div>
       </div>
@@ -1365,6 +1359,9 @@ function renderRecipes() {
   }
 
   renderTagFilters(d.recipes);
+  document.getElementById('recipeResultCount').textContent = (search || currentFilterTag)
+    ? `找到 ${recipes.length} 份菜谱 · 共 ${d.recipes.length} 份` : `共 ${d.recipes.length} 份菜谱`;
+  document.getElementById('btnResetRecipeFilters').hidden = !search && !currentFilterTag;
   const grid = document.getElementById('recipeGrid');
   const empty = document.getElementById('recipeEmpty');
 
@@ -1378,7 +1375,7 @@ function renderRecipes() {
     return;
   }
   if (recipes.length === 0) {
-    grid.innerHTML = '<div class="empty-state"><p>🔍 没有匹配的菜谱</p></div>';
+    grid.innerHTML = `<div class="empty-state recipe-search-empty">${iconSvg('search', 'icon-lg')}<h3>没有找到匹配的菜谱</h3><p>试试其他菜名或食材，也可以清除筛选查看全部。</p><button type="button" class="btn" data-reset-recipes>查看全部菜谱</button></div>`;
     empty.style.display = 'none';
     return;
   }
@@ -1402,12 +1399,19 @@ function renderTagFilters(recipes) {
   const allTags = [...new Set(recipes.flatMap(r => r.tags))];
   const container = document.getElementById('tagFilters');
   if (allTags.length === 0) { container.innerHTML = ''; return; }
-  container.innerHTML = allTags.map(t =>
-    `<span class="tag-filter${t === currentFilterTag ? ' active' : ''}" data-tag="${escAttr(t)}">${esc(t)}</span>`
+  container.innerHTML = `<button type="button" class="tag-filter${!currentFilterTag ? ' active' : ''}" data-tag="" aria-pressed="${!currentFilterTag}">全部</button>` + allTags.map(t =>
+    `<button type="button" class="tag-filter${t === currentFilterTag ? ' active' : ''}" data-tag="${escAttr(t)}" aria-pressed="${t === currentFilterTag}">${esc(t)}</button>`
   ).join('');
 }
 
 document.getElementById('recipeSearch').addEventListener('input', debounce(renderRecipes, 200));
+function resetRecipeFilters() {
+  document.getElementById('recipeSearch').value = '';
+  currentFilterTag = null;
+  renderRecipes();
+  document.getElementById('recipeSearch').focus();
+}
+document.getElementById('btnResetRecipeFilters').addEventListener('click', resetRecipeFilters);
 document.getElementById('btnNewRecipe').addEventListener('click', () => openRecipeModal(null));
 
 // ===== Recipe Modal =====
@@ -1436,7 +1440,7 @@ function renderRecipeViewer(recipe) {
   if (!recipe) { viewer.innerHTML = ''; return; }
 
   const tags = (recipe.tags || []).map(t => `<span class="viewer-tag">${esc(t)}</span>`).join('');
-  const stars = '★★★★★'.slice(0, recipe.rating || 0) + '☆☆☆☆☆'.slice(0, 5 - (recipe.rating || 0));
+  const stars = Array.from({ length: 5 }, (_, i) => iconSvg(i < (recipe.rating || 0) ? 'star' : 'starEmpty', 'icon-sm')).join('');
 
   const ings = (recipe.ingredients || []).map(i => `
     <li class="viewer-ing${i.optional ? ' viewer-ing--opt' : ''}">
@@ -1472,9 +1476,9 @@ function renderRecipeViewer(recipe) {
       <h3 class="viewer-title">${esc(recipe.name)}</h3>
       ${tags ? `<div class="viewer-tags">${tags}</div>` : ''}
       <div class="viewer-meta">
-        <span class="viewer-rating" title="评分">${stars}</span>
-        <span class="viewer-stat">🍳 已做 ${cookedDates.length} 次</span>
-        <span class="viewer-stat">⏱ ${lastCookedText}</span>
+        <span class="viewer-rating" role="img" aria-label="评分 ${recipe.rating || 0} 分，满分 5 分">${stars}</span>
+        <span class="viewer-stat">${iconSvg('cook', 'icon-sm')} 已做 ${cookedDates.length} 次</span>
+        <span class="viewer-stat">${iconSvg('clock', 'icon-sm')} ${lastCookedText}</span>
       </div>
     </div>
     ${ings ? `
@@ -2142,13 +2146,13 @@ function renderInventory() {
   const bannerHidden = currentIds && currentIds === dismissedIds;
   bannerDiv.innerHTML = lowItems.length > 0 && !bannerHidden ? `
     <div class="low-stock-banner" role="status" data-ids="${escAttr(currentIds)}">
-      <span class="low-stock-banner__label">⚠ 低库存 (${lowItems.length})</span>
+      <span class="low-stock-banner__label">${iconSvg('warning', 'icon-sm')} 低库存 (${lowItems.length})</span>
       ${lowItems.map(i => `<button type="button" data-lowstock-name="${escAttr(i.id)}">${esc(i.name)}</button>`).join('')}
       <button type="button" class="low-stock-banner__close" data-lowstock-dismiss aria-label="收起">×</button>
     </div>` : '';
 
   if (d.inventory.length === 0) {
-    listDiv.innerHTML = '<div class="empty-state" style="padding:30px"><p>🧺 暂无食材，添加一些吧</p></div>';
+    listDiv.innerHTML = `<div class="empty-state" style="padding:30px">${iconSvg('leaf', 'icon-lg')}<p>暂无食材，添加一些吧</p></div>`;
   } else if (filtered.length === 0) {
     listDiv.innerHTML = `<div class="empty-state" style="padding:24px"><p>未找到匹配的食材</p></div>`;
   } else {
@@ -2159,8 +2163,8 @@ function renderInventory() {
         <div class="inv-meta">
           <span class="inv-category">${esc(item.category || '其他')}${low ? '<span class="low-badge">低</span>' : ''}</span>
           <span class="inv-actions">
-            <button class="inv-edit-btn" data-inv-edit="${escAttr(item.id)}">编辑</button>
-            <button class="inv-del-btn" data-inv-del="${escAttr(item.id)}">删除</button>
+            <button class="inv-edit-btn" data-inv-edit="${escAttr(item.id)}" aria-label="编辑${escAttr(item.name)}">编辑</button>
+            <button class="inv-del-btn" data-inv-del="${escAttr(item.id)}" aria-label="删除${escAttr(item.name)}">删除</button>
           </span>
         </div>
         <div class="inv-info">
@@ -2344,7 +2348,7 @@ function renderMatchableRecipes() {
   const filtered = results.filter(r => r.missingMain.length <= 2);
 
   if (filtered.length === 0) {
-    container.innerHTML = '<p style="color:var(--text-secondary)">库存不足，暂时没有可制作的菜品<br>试试添加更多食材吧 🧺</p>';
+    container.innerHTML = '<p style="color:var(--text-secondary)">库存不足，暂时没有可制作的菜品<br>试试添加更多食材吧</p>';
     return;
   }
 
@@ -2358,12 +2362,12 @@ function renderMatchableRecipes() {
       <div class="match-card ${canMake ? '' : 'partial'}">
         <div class="match-header">
           <span class="match-name">${esc(recipe.name)}</span>
-          <span class="match-badge ${canMake ? 'ready' : 'partial'}">${canMake ? '✅ 可做' : `⚠️ 缺${missingMain.length}种主食材`}</span>
+          <span class="match-badge ${canMake ? 'ready' : 'partial'}">${canMake ? '主食材在库' : `缺 ${missingMain.length} 种主食材`}</span>
         </div>
         ${missingHtml}
         ${canMake
           ? (inMenu
-              ? `<button class="btn btn-xs" data-menu-remove-card="${escAttr(recipe.id)}" style="margin-top:10px;border-color:var(--bloom);color:var(--bloom);background:var(--bloom-ghost)">${iconSvg('menu', 'icon-sm')} 移出菜单</button>`
+              ? `<button class="btn btn-xs" data-menu-remove-card="${escAttr(recipe.id)}" style="margin-top:10px">${iconSvg('menu', 'icon-sm')} 移出菜单</button>`
               : `<button class="btn btn-xs btn-primary" data-menu-add="${escAttr(recipe.id)}" style="margin-top:10px">${iconSvg('plus', 'icon-sm')} 加入菜单</button>`)
           : ''}
       </div>
@@ -2477,7 +2481,7 @@ async function showCookDoneDialog(recipeId, suppliedPreview = null, draft = null
   const pantryHtml = pantryItems.length ? `<div class="done-conversion-note done-conversion-note--ok">常备调料 ${esc(pantryItems.map(item => item.name).join('、'))} 本次不扣减。</div>` : '';
   overlay.innerHTML = `
     <div class="modal cook-dialog">
-      <div class="modal-header"><div class="cook-dialog-heading">${iconSvg('cook')}<div><span class="meal-eyebrow">完成这顿饭</span><h2 id="cookDialogTitle">${esc(title)}</h2></div></div><button type="button" class="btn-icon modal-close" id="doneClose" aria-label="关闭做菜确认">${iconSvg('xmark')}</button></div>
+      <div class="modal-header"><div class="cook-dialog-heading">${iconSvg('cook')}<div><h2 id="cookDialogTitle">${esc(title)}</h2></div></div><button type="button" class="btn-icon modal-close" id="doneClose" aria-label="关闭做菜确认">${iconSvg('xmark')}</button></div>
       <div class="modal-body">
         <p class="cook-intro">${batch ? `${esc(recipes.map(recipe => recipe.name).join('、'))}。同一食材已合并计算。` : '按菜谱用量计算，点击食材可调整。'}<br>看看剩余量是否合适，再记下这顿饭。</p>
         ${missingHtml}${pantryHtml}
@@ -2792,7 +2796,7 @@ function renderMenu() {
   if (!menuIds.length) {
     empty.style.display = 'block';
     listDiv.innerHTML = '';
-    shopDiv.innerHTML = `<div class="prep-note prep-note--empty"><span class="meal-eyebrow">备料清单</span><h3>选好菜，就知道要买什么</h3><p>这里会按菜单合并食材，并核对家中的库存。</p><div class="prep-note-rule"></div><p class="prep-note-tip">先看看家里有什么，也许今晚的灵感就在那里。</p></div>`;
+    shopDiv.innerHTML = `<div class="prep-note prep-note--empty"><h3>选好菜，就知道要买什么</h3><p>这里会按菜单合并食材，并核对家中的库存。</p><div class="prep-note-rule"></div><p class="prep-note-tip">先看看家里有什么，也许今晚的灵感就在那里。</p></div>`;
     return;
   }
   ensureMenuReadiness(d);
@@ -2837,7 +2841,7 @@ function renderMenu() {
       <details class="prep-sources"><summary>用于 ${esc([...new Set(item.recipes)].join('、'))}</summary><p>${item.recipes.map((name, i) => `${esc(name)}：${esc(item.amounts[i])}`).join('<br>')}</p></details>
     </div>`;
   };
-  shopDiv.innerHTML = `<div class="prep-note"><div class="prep-heading"><div><span class="meal-eyebrow">下厨之前</span><h3>备料清单</h3></div><span class="prep-total">${items.length} 项食材</span></div>
+  shopDiv.innerHTML = `<div class="prep-note"><div class="prep-heading"><div><h3>备料清单</h3></div><span class="prep-total">${items.length} 项食材</span></div>
     <div class="prep-summary" role="status">${!plan && !failed ? '正在按合计用量核对库存…' : failed ? '暂时无法核对库存' : purchaseCount || reviewCount ? `${purchaseCount ? `${purchaseCount} 项待采购` : ''}${purchaseCount && reviewCount ? ' · ' : ''}${reviewCount ? `${reviewCount} 项待确认` : ''}` : '食材已备齐，可以安心下厨了'}</div>
     ${failed ? '<button type="button" class="prep-inline-action" data-menu-recheck>重新核对</button>' : ''}
     <div class="prep-attention">${attention.map(renderItem).join('')}</div>
@@ -3023,6 +3027,9 @@ async function init() {
 
   // Event delegation — bind once instead of per-render
   document.getElementById('recipeGrid').addEventListener('click', (e) => {
+    const viewBtn = e.target.closest('[data-recipe-view]');
+    if (viewBtn) { openRecipeModal(viewBtn.dataset.recipeView); return; }
+    if (e.target.closest('[data-reset-recipes]')) { resetRecipeFilters(); return; }
     const syncBtn = e.target.closest('[data-sync-recipe]');
     if (syncBtn) {
       e.stopPropagation();
@@ -3038,8 +3045,9 @@ async function init() {
   document.getElementById('panel-recipes').addEventListener('click', (e) => {
     const tag = e.target.closest('.tag-filter');
     if (!tag) return;
-    currentFilterTag = tag.dataset.tag === currentFilterTag ? null : tag.dataset.tag;
+    currentFilterTag = !tag.dataset.tag || tag.dataset.tag === currentFilterTag ? null : tag.dataset.tag;
     renderRecipes();
+    [...document.querySelectorAll('#tagFilters [data-tag]')].find(button => button.dataset.tag === tag.dataset.tag)?.focus({ preventScroll: true });
   });
 
   document.getElementById('inventoryList').addEventListener('click', async (e) => {
