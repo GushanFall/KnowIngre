@@ -1,0 +1,432 @@
+import { BrandMark } from "./components/BrandMark";
+import {
+  Activity,
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
+import { api, clearToken, getToken, USER_KEY } from "./api";
+import { KitchenProvider, refreshErrorMessage, useKitchen } from "./data";
+import { FeedbackProvider, errorMessage } from "./feedback";
+import { ChatProvider } from "./chat";
+import type { FamilyInfo, Scope, Tab, User } from "./types";
+import { Icon, type IconName } from "./components/Icon";
+import { AsyncButton, ErrorNotice } from "./components/Controls";
+import { Modal, ModalNoticeContext } from "./components/Modal";
+import Menu from "./pages/Menu";
+import Recipes from "./pages/Recipes";
+import Inventory from "./pages/Inventory";
+const History = lazy(() => import("./pages/History"));
+const RecipeDialog = lazy(() => import("./dialogs/RecipeDialog"));
+const InventoryDialog = lazy(() => import("./dialogs/InventoryDialog"));
+const CookDialog = lazy(() => import("./dialogs/CookDialog"));
+const SettingsDialog = lazy(() => import("./dialogs/SettingsDialog"));
+const AssistantDialog = lazy(() => import("./dialogs/AssistantDialog"));
+const HistoryEntryDialog = lazy(() =>
+  import("./dialogs/HistoryDialogs").then((module) => ({
+    default: module.HistoryEntryDialog,
+  })),
+);
+const HistoryRecordsDialog = lazy(() =>
+  import("./dialogs/HistoryDialogs").then((module) => ({
+    default: module.HistoryRecordsDialog,
+  })),
+);
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <FeedbackProvider>
+        <ChatProvider>
+          <AuthenticatedApp />
+        </ChatProvider>
+      </FeedbackProvider>
+    </ErrorBoundary>
+  );
+}
+function AuthenticatedApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [error, setError] = useState("");
+  const [familyId, setFamilyId] = useState<string | null>(null);
+  const scope = familyId === null ? "personal" : "family";
+  const leaveInvalidScope = useCallback((invalidId: string) => {
+    setFamilyId((current) => (current === invalidId ? null : current));
+  }, []);
+  const [tab, setTab] = useState<Tab>("menu");
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => {
+    if (!getToken()) {
+      location.replace("/login.html");
+      return;
+    }
+    const controller = new AbortController();
+    void api<{ user: User }>("/api/auth/me", { signal: controller.signal })
+      .then(({ user }) => {
+        localStorage.setItem(USER_KEY, JSON.stringify(user));
+        setUser(user);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(errorMessage(error));
+      });
+    return () => controller.abort();
+  }, []);
+  async function changeScope(value: Scope) {
+    if (switching || value === scope) return;
+    setSwitching(true);
+    try {
+      if (value === "family") {
+        const info = await api<FamilyInfo>("/api/family");
+        if (!info.family)
+          throw new Error(
+            "还没有家庭厨房，先去右上角「设置 → 家庭」创建或加入一个吧",
+          );
+        setFamilyId(info.family.id);
+      } else {
+        setFamilyId(null);
+      }
+    } finally {
+      setSwitching(false);
+    }
+  }
+  if (error)
+    return (
+      <div className="app-load-screen">
+        <ErrorNotice message={error}>
+          <button className="btn" onClick={() => location.reload()}>
+            重新加载
+          </button>
+        </ErrorNotice>
+      </div>
+    );
+  if (!user)
+    return (
+      <div className="app-load-screen" role="status">
+        正在打开你的厨房…
+      </div>
+    );
+  return (
+    <KitchenProvider
+      key={familyId ?? "personal"}
+      familyId={familyId}
+      onFamilyInvalid={leaveInvalidScope}
+    >
+      <Workspace
+        user={user}
+        changeScope={changeScope}
+        switching={switching}
+        tab={tab}
+        changeTab={setTab}
+      />
+    </KitchenProvider>
+  );
+}
+function Workspace({
+  user,
+  changeScope,
+  switching,
+  tab,
+  changeTab,
+}: {
+  user: User;
+  changeScope: (scope: Scope) => Promise<void>;
+  switching: boolean;
+  tab: Tab;
+  changeTab: (tab: Tab) => void;
+}) {
+  const { state, actions } = useKitchen();
+  const { scope } = state;
+  useEffect(() => {
+    const { dataset } = document.documentElement;
+    const previous = dataset.scope;
+    dataset.scope = scope;
+    return () => {
+      if (previous === undefined) delete dataset.scope;
+      else dataset.scope = previous;
+    };
+  }, [scope]);
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
+  const refreshNotice =
+    state.error && state.data ? (
+      <ErrorNotice message={refreshErrorMessage(state.error)}>
+        <AsyncButton disabled={state.loading} onClick={() => actions.reload()}>
+          重新加载数据
+        </AsyncButton>
+      </ErrorNotice>
+    ) : null;
+  const familyNotice = state.scopeInvalid ? (
+    <ErrorNotice message="当前家庭状态已失效。如窗口里有未保存内容请先复制，关掉窗口后会自动切回个人厨房。" />
+  ) : null;
+  function navigate(value: Tab) {
+    if (value === tab) return;
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    changeTab(value);
+    if (!visited.has(value))
+      setVisited((previous) => new Set([...previous, value]));
+  }
+  if (!state.data && state.error)
+    return (
+      <div className="app-load-screen">
+        <ErrorNotice message={state.error.message}>
+          <AsyncButton
+            disabled={state.loading}
+            onClick={() => actions.reload()}
+          >
+            重新加载数据
+          </AsyncButton>
+        </ErrorNotice>
+      </div>
+    );
+  const tabs: { key: Tab; name: string; icon: IconName }[] = [
+    { key: "menu", name: "今日菜单", icon: "menu" },
+    { key: "recipes", name: "菜谱库", icon: "book" },
+    { key: "inventory", name: "食材库存", icon: "box" },
+    { key: "history", name: "烹饪足迹", icon: "chart" },
+  ];
+  return (
+    <>
+      <div className="workspace-header">
+        <header className="app-header">
+          <div className="header-inner">
+            <div className="brand">
+              <BrandMark />
+              <div className="brand-text">
+                <h1>
+                  知食分子 <span className="brand-en">KnowIngre</span>
+                </h1>
+                <span className="subtitle">吃，是一门学问</span>
+              </div>
+            </div>
+            <div className="header-tools">
+              <span id="headerUsername" title={user.username}>
+                {user.username}
+              </span>
+              <div className="scope-toggle" role="group" aria-label="数据范围">
+                {(["personal", "family"] as const).map((value) => (
+                  <AsyncButton
+                    key={value}
+                    className={`scope-btn${state.scope === value ? " active" : ""}`}
+                    aria-pressed={state.scope === value}
+                    disabled={switching || !!state.dialog || state.loading}
+                    onClick={() => changeScope(value)}
+                  >
+                    <Icon name={value === "personal" ? "user" : "users"} />
+                    {value === "personal" ? "个人" : "家庭"}
+                  </AsyncButton>
+                ))}
+              </div>
+              <button
+                className="kitchen-fab"
+                title="厨房灵感"
+                aria-label="打开厨房灵感"
+                disabled={!state.data}
+                onClick={() => actions.open({ kind: "assistant" })}
+              >
+                <span className="kitchen-fab-icon">
+                  <Icon name="sparkle" className="icon-lg" />
+                </span>
+                <span>厨房灵感</span>
+              </button>
+              <button
+                className="btn-icon"
+                aria-label="退出登录"
+                title="退出登录"
+                onClick={() => {
+                  clearToken();
+                  location.assign("/login.html");
+                }}
+              >
+                <Icon name="logout" />
+              </button>
+              <button
+                className="btn-icon"
+                aria-label="设置"
+                title="设置"
+                disabled={!state.data}
+                onClick={() => actions.open({ kind: "settings" })}
+              >
+                <Icon name="settings" />
+              </button>
+            </div>
+          </div>
+        </header>
+        <nav className="tab-bar" aria-label="主导航">
+          <div className="tab-bar-inner">
+            {tabs.map((item) => (
+              <button
+                className={`tab${tab === item.key ? " active" : ""}`}
+                key={item.key}
+                aria-current={tab === item.key ? "page" : undefined}
+                onClick={() => navigate(item.key)}
+              >
+                <span className="tab-icon">
+                  <Icon name={item.icon} />
+                </span>
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </div>
+      <main className="content" aria-busy={state.loading}>
+        {!state.data ? (
+          <div
+            className="page-skeleton"
+            role="status"
+            aria-label="正在加载厨房数据"
+          >
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : (
+          <>
+            {familyNotice || refreshNotice}
+            <Activity mode={tab === "menu" ? "visible" : "hidden"}>
+              <Menu navigate={navigate} />
+            </Activity>
+            {visited.has("recipes") ? (
+              <Activity mode={tab === "recipes" ? "visible" : "hidden"}>
+                <Recipes />
+              </Activity>
+            ) : null}
+            {visited.has("inventory") ? (
+              <Activity mode={tab === "inventory" ? "visible" : "hidden"}>
+                <Inventory />
+              </Activity>
+            ) : null}
+            {visited.has("history") ? (
+              <Activity mode={tab === "history" ? "visible" : "hidden"}>
+                <ErrorBoundary
+                  fallback={<ChunkNotice message="暂时无法打开烹饪足迹。" />}
+                >
+                  <Suspense fallback={<p role="status">正在打开烹饪足迹…</p>}>
+                    <History />
+                  </Suspense>
+                </ErrorBoundary>
+              </Activity>
+            ) : null}
+          </>
+        )}
+      </main>
+      <footer className="status-bar">
+        <span className="status-scope">
+          <span className="status-dot" aria-hidden="true" />
+          {state.scope === "family" ? "家庭" : "个人"}
+        </span>
+        {state.data ? (
+          <>
+            <span className="status-stat">
+              {state.data.recipes.length} 份菜谱
+            </span>
+            <span className="status-stat">
+              {state.data.inventory.length} 种食材
+            </span>
+            <span className="status-stat">
+              {state.data.todayMenu.length} 道今日菜单
+            </span>
+          </>
+        ) : null}
+      </footer>
+      {state.data && state.dialog ? (
+        <ErrorBoundary
+          key={state.dialog.kind}
+          fallback={
+            <Modal title="暂时无法打开窗口" onClose={actions.close}>
+              <ChunkNotice message="重新加载后可再次打开此窗口。" />
+            </Modal>
+          }
+        >
+          <Suspense
+            fallback={
+              <Modal title="正在打开…" onClose={actions.close}>
+                <p role="status">正在加载界面…</p>
+              </Modal>
+            }
+          >
+            <ModalNoticeContext
+              value={
+                familyNotice ||
+                (state.dialog.kind === "cook" ? null : refreshNotice)
+              }
+            >
+              <Dialogs user={user} changeScope={changeScope} />
+            </ModalNoticeContext>
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+    </>
+  );
+}
+function Dialogs({
+  user,
+  changeScope,
+}: {
+  user: User;
+  changeScope: (scope: Scope) => Promise<void>;
+}) {
+  const { state } = useKitchen();
+  const dialog = state.dialog;
+  if (!dialog) return null;
+  switch (dialog.kind) {
+    case "recipe":
+      return <RecipeDialog key={dialog.id || "new"} id={dialog.id} />;
+    case "inventory":
+      return (
+        <InventoryDialog
+          key={dialog.id || dialog.name || "new"}
+          id={dialog.id}
+          name={dialog.name}
+        />
+      );
+    case "cook":
+      return <CookDialog selection={dialog.selection} />;
+    case "settings":
+      return <SettingsDialog user={user} changeScope={changeScope} />;
+    case "assistant":
+      return <AssistantDialog />;
+    case "history-records":
+      return <HistoryRecordsDialog />;
+    case "history-entry":
+      return (
+        <HistoryEntryDialog
+          key={dialog.entry?.id || "new"}
+          entry={dialog.entry}
+        />
+      );
+  }
+}
+function ChunkNotice({ message }: { message: string }) {
+  return (
+    <ErrorNotice message={message}>
+      <button className="btn" onClick={() => location.reload()}>
+        重新加载页面
+      </button>
+    </ErrorNotice>
+  );
+}
+class ErrorBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  { error: boolean }
+> {
+  state = { error: false };
+  static getDerivedStateFromError() {
+    return { error: true };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      this.props.fallback ?? (
+        <div className="app-load-screen">
+          <h1>页面出了点小状况</h1>
+          <p>刷新一下就能恢复，刚才还没保存的内容可能需要重新填一下。</p>
+          <button className="btn btn-primary" onClick={() => location.reload()}>
+            重新加载
+          </button>
+        </div>
+      )
+    );
+  }
+}

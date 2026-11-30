@@ -1,0 +1,616 @@
+/* React owns page state; native dialogs own focus trapping and modal stacking. */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+.content {
+  width: 100%;
+}
+.tab[aria-current="page"] {
+  box-shadow: inset 0 -3px var(--clay);
+}
+#headerUsername {
+  min-width: 0;
+  max-width: 9rem;
+  padding: 3px 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Native dialog shell shared by all overlays. */
+.react-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 24px;
+  border: 0;
+  background: #1e332a66;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+}
+.react-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.react-dialog::backdrop {
+  background: transparent;
+}
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: 92%;
+  max-width: 640px;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-xl);
+  animation: modalIn 0.3s var(--ease-out);
+}
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 24px 28px;
+  border-bottom: 1px solid var(--border);
+}
+.modal-header h2 {
+  min-width: 0;
+  font: 700 1.25rem / 1.4 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.modal-header .modal-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-muted-readable);
+}
+.modal-close:hover {
+  background: var(--primary-ghost);
+  color: var(--clay);
+}
+.modal-body {
+  min-height: 0;
+  padding: 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.history-records-modal {
+  width: 100%;
+  max-width: 920px;
+}
+.cook-dialog {
+  max-width: 650px;
+  max-height: min(850px, 90dvh, 100%);
+  border-radius: 18px;
+}
+.inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plain-button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plain-button:hover {
+  color: var(--clay);
+  text-decoration: underline;
+}
+.react-modal-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+.cook-dialog > .react-modal-footer {
+  justify-content: space-between;
+}
+.confirmation-overlay > .modal {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 20px;
+}
+.confirmation-overlay[open] {
+  align-items: center;
+  background: #1e332a26;
+}
+.confirmation-overlay .modal-header {
+  padding: 20px 20px 12px 24px;
+  border-bottom: 0;
+}
+.confirmation-overlay .modal-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 1.2rem;
+  line-height: 1.4;
+}
+.confirmation-overlay .modal-header .modal-close {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+.confirmation-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--danger-ghost);
+  color: var(--danger);
+}
+.confirmation-symbol svg {
+  width: 20px;
+  height: 20px;
+}
+.confirmation-overlay .modal-body {
+  padding: 0 24px;
+}
+.confirmation-message {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.confirmation-description {
+  margin: 8px 0 0;
+  color: var(--text-muted-readable);
+  font-size: 0.85rem;
+  line-height: 1.8;
+}
+.confirmation-overlay .react-modal-footer {
+  padding: 24px;
+  border-top: 0;
+  background: var(--surface);
+}
+.confirmation-overlay .react-modal-footer .btn {
+  min-height: 44px;
+  flex: 1;
+}
+.confirmation-overlay .btn-destructive {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+.confirmation-overlay .btn-destructive:hover {
+  background: #873e28;
+  border-color: #873e28;
+  color: #fff;
+}
+.confirmation-overlay .btn-destructive:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 3px;
+}
+.form-group input:not([type="checkbox"]),
+.form-group select,
+.form-group textarea,
+.settings-section > input,
+.settings-section .inline-actions > input {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  padding: 10px 12px;
+  font: inherit;
+}
+.form-row > .form-group {
+  min-width: 0;
+  flex: 1;
+}
+.ingredient-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto auto;
+  grid-template-areas: "name amount optional remove";
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ingredient-name {
+  grid-area: name;
+  min-width: 0;
+}
+.ingredient-amount {
+  grid-area: amount;
+  min-width: 0;
+}
+.ingredient-row .row-remove {
+  grid-area: remove;
+}
+.ingredient-row .inline-checkbox {
+  grid-area: optional;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  margin: 0;
+}
+.inline-checkbox input {
+  accent-color: var(--clay);
+}
+.ingredient-row .row-remove,
+.step-row .row-remove {
+  min-width: 36px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.recipe-rating {
+  display: flex;
+  gap: 6px;
+}
+.recipe-rating button {
+  border: 0;
+  background: none;
+  display: flex;
+  padding: 8px;
+  cursor: pointer;
+}
+.recipe-load-more {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+#recipeGrid .card-meta + .card-meta {
+  margin-top: 4px;
+}
+#recipeGrid .recipe-card {
+  cursor: pointer;
+  isolation: isolate;
+}
+#recipeGrid .recipe-card-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+#recipeGrid .card-footer button {
+  position: relative;
+  z-index: 2;
+}
+#recipeGrid .recipe-card-open:focus-visible {
+  outline: none;
+}
+#recipeGrid .recipe-card:has(.recipe-card-open:focus-visible) {
+  outline: 2px solid var(--clay);
+  outline-offset: 4px;
+}
+.filter-reset:focus-visible,
+.tag-filter:focus-visible,
+.inv-chip:focus-visible {
+  outline-offset: 2px;
+}
+.meal-empty > .empty-state {
+  padding: 0;
+}
+.empty-state h3 {
+  margin-top: 12px;
+  margin-bottom: 8px;
+  font-size: 1.1rem;
+}
+.empty-state p {
+  font-size: 0.875rem;
+  color: var(--text-muted-readable);
+}
+.empty-state > .btn {
+  margin-top: 18px;
+}
+.match-card > .btn {
+  margin-top: 12px;
+}
+.match-card .match-name {
+  font-size: 1rem;
+}
+.file-import {
+  position: relative;
+  cursor: pointer;
+}
+.file-import input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-import:focus-within {
+  outline: 2px solid var(--clay);
+  outline-offset: 3px;
+}
+.settings-section {
+  display: grid;
+  gap: 12px;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings-section h3 {
+  font-size: 1rem;
+}
+.settings-section p {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+.family-code-row,
+.conversion-rule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0;
+}
+.settings-tabs {
+  margin-bottom: 24px;
+}
+.history-timeline-main > small {
+  display: block;
+  color: var(--text-muted-readable);
+}
+.history-timeline-main > p {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.assistant-overlay > .assistant-modal {
+  width: min(600px, 100%);
+}
+.assistant-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.assistant-modal .kitchen-messages {
+  min-height: 220px;
+  max-height: 48dvh;
+  overflow-y: auto;
+}
+.assistant-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.75rem;
+  color: var(--text-muted-readable);
+}
+.kitchen-message-bubble {
+  overflow-wrap: anywhere;
+}
+.app-load-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  gap: 20px;
+  padding: 24px;
+}
+.page-skeleton {
+  display: grid;
+  gap: 20px;
+  min-height: 400px;
+  padding-top: 16px;
+}
+.page-skeleton span {
+  background: var(--border);
+  border-radius: 10px;
+}
+.page-skeleton span:first-child {
+  width: 40%;
+  height: 36px;
+}
+.page-skeleton span:last-child {
+  width: 70%;
+}
+.toast-container {
+  z-index: 1000;
+  pointer-events: none;
+}
+@media (max-width: 768px) {
+  .react-dialog {
+    padding: 12px;
+  }
+  .modal {
+    width: 96%;
+    border-radius: var(--radius-lg);
+  }
+  .modal-header,
+  .modal-body {
+    padding: 18px;
+  }
+  .modal-header h2 {
+    font-size: 1.1rem;
+  }
+  .react-modal-footer {
+    padding: 14px 16px;
+  }
+  .history-records-overlay {
+    padding: 0;
+  }
+  .history-records-overlay .history-records-modal {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .react-dialog .modal-close,
+  .history-record-actions .btn-icon,
+  .history-timeline .btn-icon,
+  .header-tools .btn-icon,
+  .kitchen-fab,
+  .dish-remove,
+  .scope-btn,
+  .recipe-rating button,
+  .ingredient-row .row-remove,
+  .step-row .row-remove,
+  .kitchen-quick-prompts button,
+  .settings-tab,
+  .history-range-btn,
+  .tag-filter,
+  .tag-chip,
+  .inv-chip,
+  .filter-reset,
+  #recipeGrid .recipe-sync,
+  .inv-item .inv-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  #recipeGrid .btn-xs,
+  .kitchen-context-bar label,
+  .cook-line,
+  .cook-notes > summary,
+  .cook-adjust-body input,
+  .cook-adjust-body select,
+  .cook-notes textarea {
+    min-height: 44px;
+  }
+  .recipe-rating {
+    flex-wrap: wrap;
+  }
+  .recipe-rating button {
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .react-dialog[open] {
+    align-items: flex-start;
+  }
+  .modal,
+  .assistant-overlay > .assistant-modal {
+    width: 100%;
+  }
+  .modal-header,
+  .modal-body {
+    padding: 12px;
+  }
+  .confirmation-overlay[open] {
+    align-items: center;
+  }
+  .cook-overlay[open] {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .cook-overlay .cook-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 12px);
+    border-radius: 18px 18px 0 0;
+  }
+  .cook-dialog > .react-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .cook-dialog > .react-modal-footer .btn-primary {
+    flex: 1;
+  }
+  .ingredient-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "name name name" "amount optional remove";
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ingredient-row .inline-checkbox {
+    min-height: 44px;
+    padding-inline: 4px;
+  }
+}
+
+.history-timeline .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted-readable);
+  width: 32px;
+  height: 36px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.history-timeline .btn-icon:hover {
+  background: var(--primary-ghost);
+  color: var(--clay);
+}
+
+#toastContainer {
+  margin: 0;
+  inset: auto;
+  bottom: calc(var(--status-height) + 12px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+#toastContainer:not(:popover-open) {
+  display: none;
+}
+.toast {
+  border: 1px solid var(--border-strong);
+  line-height: 1.6;
+}
+.toast--error {
+  color: var(--terracotta-deep);
+  background: var(--terracotta-ghost);
+}
+.toast--success {
+  color: var(--clay-deep);
+  background: var(--success-ghost);
+}
+
+.empty-state > .brand-mark {
+  width: 72px;
+  height: 58.5px;
+  margin: 0 auto 24px;
+}
+
+.recipe-modal .recipe-delete {
+  margin-right: auto;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { calculateDeduction, ingredientNamesMatch, normalizeIngredientKey, parseQuantity, formatQuantity, type UnitConversionRule } from "../unit-conversion";
 
 // ===== Helpers for cook deduction =====
@@ -68,6 +69,8 @@ export function buildCookPlan(ingredients: any[], inventory: any[], conversions:
     return {
       name: ing.name,
       recipeAmount: ing.amount || `${recipeAmount}${recipeUnit}`,
+      recipeQuantity: recipeAmount,
+      recipeUnit,
       conversionIngredientName: selected.inv.name,
       inventoryId: selected.inv.id,
       inventoryAmount: selected.result.status === "unparsed-inventory" || selected.result.stockQuantity === null
@@ -110,6 +113,16 @@ export function buildCookPlan(ingredients: any[], inventory: any[], conversions:
       if (item.requirements.some((entry: any) => entry.conversionSource === "custom")) item.conversionSource = "custom";
       else if (item.requirements.some((entry: any) => entry.conversionSource === "universal")) item.conversionSource = "universal";
     }
+    // Include every requirement so changes still count when another ingredient
+    // leaves the combined row unresolved or the converted totals are equal.
+    const requirements = item.requirements.map((entry: Record<string, unknown>) => JSON.stringify(entry)).sort();
+    item.deductionKey = createHash("sha256").update(JSON.stringify({
+      requirements,
+      status: item.status,
+      convertedNeeded: item.convertedNeeded,
+      neededUnit: item.neededUnit,
+      conversionPrompt: item.conversionPrompt,
+    })).digest("hex");
   }
   return {
     items,

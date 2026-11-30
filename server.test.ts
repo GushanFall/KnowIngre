@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -69,14 +69,61 @@ describe("database backup", () => {
 });
 
 describe("static assets", () => {
+  test("ships a script-disabled message on both pages and keeps app styles off login", async () => {
+    async function loadPage(path: string) {
+      const html = await (await handle(new Request(`http://localhost${path}`))).text();
+      expect(html).toMatch(/<noscript>[\s\S]*请启用 JavaScript[\s\S]*<\/noscript>/);
+      const styles = [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)]
+        .map(([, href]) => href);
+      return Promise.all(styles.map(async (href) => {
+        const response = await handle(new Request(`http://localhost${href}`));
+        expect(response.status).toBe(200);
+        return response.text();
+      }));
+    }
+    const [app, login] = await Promise.all([loadPage("/"), loadPage("/login.html")]);
+    expect(app.join("")).toContain(".recipe-grid");
+    expect(login.join("")).toContain(".login-card");
+    expect(login.join("")).not.toContain(".recipe-grid");
+    expect(login.join("")).not.toContain(".react-dialog");
+  });
+
   test("serves frontend modules while keeping database and backend files private", async () => {
-    for (const path of ["/", "/app.js", "/ui.css", "/frontend/api.js", "/frontend/download.js", "/frontend/ai-recipe.js", "/frontend/menu-readiness.js"]) {
+    const manifest = JSON.parse(
+      readFileSync(
+        new URL("./dist/.vite/manifest.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const assets = [
+      ...new Set(
+        Object.values(manifest).flatMap((entry: any) => [
+          entry.file,
+          ...(entry.css || []),
+        ]),
+      ),
+    ];
+    for (const path of [
+      "/",
+      "/login.html",
+      ...assets.map((file) => "/" + file),
+    ]) {
       const response = await handle(new Request(`http://localhost${path}`));
       expect(response.status).toBe(200);
-      if (path.endsWith(".js")) expect(response.headers.get("Content-Type")).toContain("application/javascript");
+      if (path.endsWith(".js"))
+        expect(response.headers.get("Content-Type")).toContain(
+          "application/javascript",
+        );
+      if (path.endsWith(".css"))
+        expect(response.headers.get("Content-Type")).toContain("text/css");
       expect((await response.text()).length).toBeGreaterThan(0);
+      expect(response.headers.get("Cache-Control")).toBe(
+        path.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-store",
+      );
     }
-    for (const path of ["/data.db", "/data.db-wal", "/backend/database.ts", "/backups/backup.db"]) {
+    for (const path of ["/data.db", "/data.db-wal", "/backend/database.ts", "/backups/backup.db", "/frontend/react/App.tsx", "/dist/.vite/manifest.json", "/assets/data.db", "/assets/not-in-manifest.js", "/app.js"]) {
       const response = await handle(new Request(`http://localhost${path}`));
       expect(response.status).toBe(401);
       const authenticated = await handle(new Request(`http://localhost${path}`, {
@@ -87,7 +134,56 @@ describe("static assets", () => {
   });
 });
 
+describe("inventory names", () => {
+  test("rejects whitespace-only names for both creates and updates", async () => {
+    const id = "inventory-trim-name";
+    const name = "编辑前食材";
+    expect((await request("/api/inventory", "POST", { id, name: "  \t　", amount: "8" })).status).toBe(400);
+    expect((await request("/api/inventory", "POST", { id, name: ` ${name} `, amount: "2", unit: "个" })).status).toBe(200);
+    expect((await request(`/api/inventory/${id}`, "PUT", { name: "  \t　", amount: "8" })).status).toBe(400);
+    const saved = (await request("/api/inventory")).data.find((entry: any) => entry.id === id);
+    expect(saved).toMatchObject({ name, amount: "2", version: 1 });
+  });
+});
+
 describe("cook deduction API", () => {
+  test("rejects old manual remainders with a fresh snapshot after demand or a conversion changes", async () => {
+    const ingredient = "手填余量测试番茄";
+    await request("/api/inventory", "POST", { id: "manual-draft-stock", name: ingredient, amount: "5", unit: "个" });
+    const recipe = (amount: string) => ({
+      id: "manual-draft-recipe", name: "手填余量测试菜", ingredients: [{ name: ingredient, amount }], steps: [],
+    });
+    const rule = (factor: number) => request("/api/unit-conversions", "POST", {
+      ingredientName: ingredient, fromUnit: "个", toUnit: "g", factor,
+    });
+    await request("/api/recipes", "POST", recipe("200g"));
+    await rule(100);
+    const cook = "/api/cook/manual-draft-recipe";
+    const preview = async () => (await request(`${cook}/preview`, "POST", {})).data;
+    const original = await preview();
+    const commit = (plan: any, oldPlan: any) => request(cook, "POST", {
+      snapshot: plan.snapshot,
+      deductions: [{
+        inventoryId: "manual-draft-stock", inventoryVersion: oldPlan.items[0].inventoryVersion,
+        deductionKey: oldPlan.items[0].deductionKey, remaining: "3", unit: "个",
+      }],
+    });
+    await request("/api/recipes/manual-draft-recipe", "PUT", recipe("300g"));
+    const newDemand = await preview();
+    expect(newDemand.items[0].inventoryVersion).toBe(original.items[0].inventoryVersion);
+    expect(newDemand.items[0].deductionKey).not.toBe(original.items[0].deductionKey);
+    expect((await commit(newDemand, original)).status).toBe(409);
+
+    await rule(150);
+    const newConversion = await preview();
+    expect(newConversion.items[0].inventoryVersion).toBe(original.items[0].inventoryVersion);
+    expect(newConversion.items[0].convertedNeeded).toBe(original.items[0].convertedNeeded);
+    expect(newConversion.items[0].deductionKey).not.toBe(newDemand.items[0].deductionKey);
+    expect((await commit(newConversion, newDemand)).status).toBe(409);
+    expect((await request("/api/history")).data.filter((entry: any) => entry.recipeId === "manual-draft-recipe")).toEqual([]);
+    expect((await commit(newConversion, newConversion)).status).toBe(200);
+  });
+
   test("deducts matching count units without duplicating the unit", async () => {
     await request("/api/inventory", "POST", {
       id: "egg-stock", name: "鸡蛋", amount: "2", unit: "个", category: "蛋奶",
@@ -586,6 +682,39 @@ describe("kitchen assistant API", () => {
     }
   });
 
+  test("cancelling an assistant response cancels the upstream stream", async () => {
+    await request("/api/settings", "PUT", {
+      baseUrl: "https://assistant.test/v1", apiKey: "test-key", model: "test-model",
+    });
+    const originalFetch = globalThis.fetch;
+    let upstreamSignal: AbortSignal | null | undefined;
+    let upstreamCancelled = false;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      upstreamSignal = init?.signal;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"先洗菜"}}]}\n\n'));
+        },
+        cancel() { upstreamCancelled = true; },
+      }));
+    }) as typeof fetch;
+    try {
+      const response = await handle(new Request("http://localhost/api/ai/kitchen-assistant?stream=1", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "怎么准备食材？" }),
+      }));
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("先洗菜");
+      await reader.cancel();
+      expect(upstreamSignal?.aborted).toBe(true);
+      expect(upstreamCancelled).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("rejects empty and oversized assistant questions", async () => {
     const empty = await request("/api/ai/kitchen-assistant", "POST", { message: "" });
     expect(empty.status).toBe(400);
@@ -669,6 +798,94 @@ describe("recipe validation", () => {
 });
 
 describe("scope and authorization", () => {
+  test("rejects stale family reads and writes after leaving or joining a different family", async () => {
+    const owner = (await request("/api/auth/register", "POST", {
+      username: "失效范围户主", password: "test1234",
+    })).data.token;
+    const actor = (await request("/api/auth/register", "POST", {
+      username: "失效范围成员", password: "test1234",
+    })).data.token;
+    const first = (await request("/api/family/create", "POST", { name: "原家庭" }, owner)).data;
+    await request("/api/family/join", "POST", { code: first.inviteCode }, actor);
+    const familyQuery = `?scope=family&familyId=${first.id}`;
+    const personal = { id: "scope-invalid-personal", name: "范围番薯", amount: "4", unit: "个" };
+    expect((await request("/api/inventory", "POST", personal, actor)).status).toBe(200);
+    expect((await request(`/api/inventory${familyQuery}`, "POST", {
+      ...personal, id: "scope-invalid-original", amount: "3",
+    }, actor)).status).toBe(200);
+    expect((await request("/api/family/leave", "POST", undefined, actor)).status).toBe(200);
+
+    for (const query of ["?scope=family", familyQuery]) {
+      const rejected = await request(`/api/inventory${query}`, "POST", personal, actor);
+      expect(rejected.status).toBe(409);
+      expect(rejected.data).toMatchObject({ code: "FAMILY_SCOPE_INVALID", error: expect.stringContaining("家庭范围") });
+    }
+
+    const next = (await request("/api/family/create", "POST", { name: "新家庭" }, actor)).data;
+    const staleOperations = [
+      request(`/api/inventory${familyQuery}`, "GET", undefined, actor),
+      request(`/api/inventory/${personal.id}${familyQuery}`, "PUT", { ...personal, amount: "99" }, actor),
+      request(`/api/inventory/${personal.id}${familyQuery}`, "DELETE", undefined, actor),
+      request(`/api/recipes${familyQuery}`, "POST", { name: "不能加入的菜谱", ingredients: [], steps: [] }, actor),
+    ];
+    for (const operation of await Promise.all(staleOperations)) {
+      expect(operation.status).toBe(409);
+      expect(operation.data.code).toBe("FAMILY_SCOPE_INVALID");
+    }
+    expect((await request("/api/inventory", "GET", undefined, actor)).data)
+      .toEqual([expect.objectContaining({ id: personal.id, amount: "4", family_id: null })]);
+    expect((await request(`/api/inventory${familyQuery}`, "GET", undefined, owner)).data)
+      .toEqual([expect.objectContaining({ id: "scope-invalid-original", amount: "3", family_id: first.id })]);
+    expect((await request(`/api/inventory?scope=family&familyId=${next.id}`, "GET", undefined, actor)).data)
+      .toEqual([]);
+  });
+
+  test("rechecks membership after receiving a family write body", async () => {
+    const actor = (await request("/api/auth/register", "POST", {
+      username: "请求途中退出家庭", password: "test1234",
+    })).data.token;
+    const family = (await request("/api/family/create", "POST", { name: "请求途中家庭" }, actor)).data;
+    let sendBody!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { sendBody = controller; } });
+    const inFlight = handle(new Request(`http://localhost/api/inventory?scope=family&familyId=${family.id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${actor}`, "Content-Type": "application/json" },
+      body,
+    }));
+    await request("/api/family/leave", "POST", undefined, actor);
+    sendBody.enqueue(new TextEncoder().encode(JSON.stringify({ name: "迟到的家庭食材" })));
+    sendBody.close();
+    const rejected = await inFlight;
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({ code: "FAMILY_SCOPE_INVALID" });
+    expect((await request("/api/inventory", "GET", undefined, actor)).data).toEqual([]);
+  });
+
+  test("a saved family cooking action remains committed if the next refresh loses access", async () => {
+    const owner = (await request("/api/auth/register", "POST", {
+      username: "刷新家庭户主", password: "test1234",
+    })).data.token;
+    const actor = (await request("/api/auth/register", "POST", {
+      username: "刷新家庭成员", password: "test1234",
+    })).data.token;
+    const family = (await request("/api/family/create", "POST", { name: "刷新测试家庭" }, owner)).data;
+    await request("/api/family/join", "POST", { code: family.inviteCode }, actor);
+    const query = `?scope=family&familyId=${family.id}`;
+    await request(`/api/inventory${query}`, "POST", { name: "刷新萝卜", amount: "3", unit: "个" }, owner);
+    await request(`/api/recipes${query}`, "POST", {
+      id: "refresh-failure-recipe", name: "刷新测试菜", ingredients: [{ name: "刷新萝卜", amount: "1个" }], steps: [],
+    }, owner);
+    const cook = "/api/cook/refresh-failure-recipe";
+    const preview = await request(`${cook}/preview${query}`, "POST", {}, actor);
+    expect((await request(`${cook}${query}`, "POST", { snapshot: preview.data.snapshot }, actor)).status).toBe(200);
+    await request("/api/family/leave", "POST", undefined, actor);
+    expect((await request(`/api/inventory${query}`, "GET", undefined, actor)).status).toBe(409);
+    expect((await request(`${cook}${query}`, "POST", { snapshot: preview.data.snapshot }, actor)).status).toBe(409);
+    expect((await request(`/api/inventory${query}`, "GET", undefined, owner)).data[0].amount).toBe("2");
+    expect((await request(`/api/history${query}`, "GET", undefined, owner)).data).toHaveLength(1);
+    expect((await request("/api/history", "GET", undefined, actor)).data).toEqual([]);
+  });
+
   test("sanitizes unsafe record IDs and prevents cross-scope menu inserts", async () => {
     const unsafeId = `recipe\" autofocus onfocus=\"globalThis.__review=1`;
     const created = await request("/api/recipes", "POST", {

@@ -20,3 +20,6 @@ node_modules/
 
 # Design docs
 DESIGN.md
+
+# Frontend build
+dist/

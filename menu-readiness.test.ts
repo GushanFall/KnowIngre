@@ -5,7 +5,21 @@ import { buildCookPlan } from "./backend/cooking";
 test("shopping labels use the same aggregate shortage as actual cooking", () => {
   const plan = buildCookPlan([{ name: "鸡蛋", amount: "2个" }, { name: "鸡蛋", amount: "2个" }],
     [{ id: "eggs", name: "鸡蛋", amount: "3", unit: "个" }], []);
-  expect(ingredientReadiness("鸡蛋", plan)).toMatchObject({ status: "short", detail: "还差 1 个" });
+  expect(ingredientReadiness("鸡蛋", plan)).toMatchObject({
+    status: "short",
+    label: "数量不足",
+    detail: "还差 1 个",
+    shortage: { missing: "1", needed: "4", stock: "3", unit: "个" },
+  });
+  expect(ingredientReadiness("面粉", {
+    items: [{
+      name: "面粉", inventoryId: "flour", status: "ready", insufficient: true,
+      convertedNeeded: 1.3, stockQuantity: 1.1,
+    }],
+  })).toMatchObject({
+    detail: "还差 0.2",
+    shortage: { missing: "0.2", needed: "1.3", stock: "1.1", unit: "" },
+  });
 });
 
 test("stock presence alone does not mean ingredients are ready", () => {

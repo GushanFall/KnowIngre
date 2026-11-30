@@ -123,12 +123,13 @@ function auth(req: Request): string | null {
 }
 
 // ===== Scope Helper =====
-function resolveScope(userId: string, url: URL): { filterCol: string; extraWhere: string; ownerId: string; familyId: string | null; userId: string } {
-  if (url.searchParams.get("scope") === "family") {
-    const member = db.query("SELECT family_id FROM family_members WHERE user_id = ?").get(userId) as any;
-    if (member) return { filterCol: "family_id", extraWhere: "", ownerId: member.family_id, familyId: member.family_id, userId };
-  }
-  return { filterCol: "user_id", extraWhere: " AND family_id IS NULL", ownerId: userId, familyId: null, userId };
+function getUserFamily(userId: string) {
+  return db.query("SELECT f.id, f.name, f.invite_code FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?")
+    .get(userId) as { id: string; name: string; invite_code: string } | null;
+}
+
+function familyScopeInvalid() {
+  return json({ code: "FAMILY_SCOPE_INVALID", error: "家庭范围已失效，你已退出该家庭或家庭已变更" }, 409);
 }
 
 function getConversionOwner(scope: { ownerId: string; familyId: string | null }): { type: "personal" | "family"; id: string } {
@@ -195,6 +196,16 @@ export async function handle(req: Request): Promise<Response> {
   const userId = auth(req);
   if (!userId) return json({ error: "未登录或登录已过期" }, 401);
 
+  const familyRequested = url.searchParams.get("scope") === "family";
+  const requestedFamilyId = url.searchParams.get("familyId");
+  const userFamily = getUserFamily(userId);
+  const familyId = familyRequested ? userFamily?.id ?? null : null;
+  if (familyRequested && (familyId === null || (requestedFamilyId !== null && requestedFamilyId !== familyId))) {
+    return familyScopeInvalid();
+  }
+  // Body parsing can yield to a concurrent leave or join request.
+  const familyChanged = (expectedId = familyId) => expectedId !== null && getUserFamily(userId)?.id !== expectedId;
+
   if (method === "GET" && path === "/api/auth/me") {
     const user = db.query("SELECT id, username, is_admin FROM users WHERE id = ?").get(userId) as any;
     if (!user) return json({ error: "登录账号不存在或已失效" }, 401);
@@ -239,11 +250,10 @@ export async function handle(req: Request): Promise<Response> {
   }
 
   // Family management
-  const userFamily = db.query("SELECT f.id, f.name, f.invite_code FROM family_members fm JOIN families f ON f.id = fm.family_id WHERE fm.user_id = ?").get(userId) as any;
-
   if (method === "POST" && path === "/api/family/create") {
-    if (userFamily) return json({ error: "你已在一个家庭中" }, 400);
     const { name } = await req.json();
+    if (familyChanged()) return familyScopeInvalid();
+    if (getUserFamily(userId)) return json({ error: "你已在一个家庭中" }, 400);
     if (!name) return json({ error: "请输入家庭名称" }, 400);
     const id = randomUUID();
     const code = randomUUID().slice(0, 8);
@@ -253,8 +263,9 @@ export async function handle(req: Request): Promise<Response> {
   }
 
   if (method === "POST" && path === "/api/family/join") {
-    if (userFamily) return json({ error: "你已在一个家庭中" }, 400);
     const { code } = await req.json();
+    if (familyChanged()) return familyScopeInvalid();
+    if (getUserFamily(userId)) return json({ error: "你已在一个家庭中" }, 400);
     const family = db.query("SELECT id, name FROM families WHERE invite_code = ?").get(code as string) as any;
     if (!family) return json({ error: "邀请码无效" }, 404);
     db.query("INSERT OR IGNORE INTO family_members (family_id, user_id) VALUES (?, ?)").run(family.id, userId);
@@ -273,6 +284,7 @@ export async function handle(req: Request): Promise<Response> {
   if (method === "POST" && path.startsWith("/api/recipes/") && path.endsWith("/sync")) {
     const recipeId = path.split("/")[3];
     const { to } = await req.json();
+    if (familyChanged(userFamily?.id ?? null)) return familyScopeInvalid();
 
     if (to === "family") {
       if (!userFamily) return json({ error: "你未加入任何家庭" }, 400);
@@ -317,6 +329,7 @@ export async function handle(req: Request): Promise<Response> {
 
   if (method === "POST" && path === "/api/sync-all") {
     const { from, to } = await req.json();
+    if (familyChanged(userFamily?.id ?? null)) return familyScopeInvalid();
     if (from === "personal" && to === "family") {
       if (!userFamily) return json({ error: "你未加入任何家庭" }, 400);
       const recipes = db.query("SELECT * FROM recipes WHERE user_id = ? AND family_id IS NULL").all(userId) as any[];
@@ -369,7 +382,9 @@ export async function handle(req: Request): Promise<Response> {
   }
 
   // Scope-aware data access
-  const scope = resolveScope(userId, url);
+  const scope = familyId
+    ? { filterCol: "family_id", extraWhere: "", ownerId: familyId, familyId, userId }
+    : { filterCol: "user_id", extraWhere: " AND family_id IS NULL", ownerId: userId, familyId: null, userId };
   const filterCol = scope.filterCol;
   const extraWhere = scope.extraWhere;
   const ownerId = scope.ownerId;
@@ -382,6 +397,7 @@ export async function handle(req: Request): Promise<Response> {
   }
   if (method === "PUT" && path === "/api/settings") {
     const { baseUrl, apiKey, model } = await req.json();
+    if (familyChanged()) return familyScopeInvalid();
     const normalizedBaseUrl = normalizeAiBaseUrl(baseUrl);
     if (!normalizedBaseUrl) {
       return json({ error: "AI 服务地址必须使用 HTTPS，且不能指向本机或内网地址" }, 400);
@@ -407,6 +423,7 @@ export async function handle(req: Request): Promise<Response> {
   }
   if (method === "POST" && path === "/api/unit-conversions") {
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const ingredientName = String(body.ingredientName || body.ingredient_name || "").trim();
     const ingredientKey = normalizeIngredientKey(ingredientName);
     const fromUnit = normalizeUnit(String(body.fromUnit || body.from_unit || ""));
@@ -447,6 +464,7 @@ export async function handle(req: Request): Promise<Response> {
   // are updated; new IDs are inserted; unrelated existing data is retained.
   if (method === "POST" && path === "/api/import") {
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     if (!Array.isArray(body.recipes) || !Array.isArray(body.inventory)) {
       return json({ error: "备份文件缺少有效的 recipes 或 inventory 数组" }, 400);
     }
@@ -615,6 +633,7 @@ export async function handle(req: Request): Promise<Response> {
     if (!aiBaseUrl) return json({ error: "AI 服务地址不安全，请在设置中改用可信的 HTTPS 地址" }, 400);
 
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     let userMessage: string;
     let systemPrompt: string;
     let conversationMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -665,6 +684,14 @@ export async function handle(req: Request): Promise<Response> {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60000);
+    const abortUpstream = () => controller.abort();
+    req.signal.addEventListener("abort", abortUpstream, { once: true });
+    if (req.signal.aborted) abortUpstream();
+    const cleanup = () => {
+      clearTimeout(timer);
+      req.signal.removeEventListener("abort", abortUpstream);
+    };
+    let streaming = false;
     try {
       const upstream = await fetch(`${aiBaseUrl}/chat/completions`, {
         method: "POST",
@@ -684,29 +711,32 @@ export async function handle(req: Request): Promise<Response> {
       });
       if (!upstream.ok) {
         const txt = await upstream.text();
-        clearTimeout(timer);
         return json({ error: `AI 服务异常 (${upstream.status}): ${txt.slice(0, 200)}` }, 502);
       }
       if (wantStream && upstream.body) {
-        // Pass SSE through; clearTimeout when stream finishes via finally hook inside reader loop
-        const upstreamBody = upstream.body;
+        const reader = upstream.body.getReader();
         const stream = new ReadableStream({
-          async start(ctrl) {
-            const reader = upstreamBody.getReader();
+          async pull(ctrl) {
             try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
+              const { done, value } = await reader.read();
+              if (done) {
+                cleanup();
+                ctrl.close();
+              } else {
                 ctrl.enqueue(value);
               }
-            } catch (e) {
-              ctrl.error(e);
-            } finally {
-              clearTimeout(timer);
-              ctrl.close();
+            } catch (error) {
+              cleanup();
+              ctrl.error(error);
             }
           },
+          cancel() {
+            cleanup();
+            abortUpstream();
+            return reader.cancel().catch(() => {});
+          },
         });
+        streaming = true;
         return new Response(stream, {
           headers: {
             "Content-Type": "text/event-stream; charset=utf-8",
@@ -724,7 +754,7 @@ export async function handle(req: Request): Promise<Response> {
       if (err?.name === "AbortError") return json({ error: "AI 调用超时，请稍后重试" }, 504);
       return json({ error: `AI 调用失败: ${err?.message || err}` }, 502);
     } finally {
-      if (!wantStream) clearTimeout(timer);
+      if (!streaming) cleanup();
     }
   }
 
@@ -754,6 +784,7 @@ export async function handle(req: Request): Promise<Response> {
   }
   if (method === "POST" && path === "/api/recipes") {
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const parsed = validateRecipePayload(body);
     if (!parsed.value) return json({ error: parsed.error }, 400);
     const recipe = parsed.value;
@@ -772,9 +803,10 @@ export async function handle(req: Request): Promise<Response> {
   }
   if (method === "PUT" && path.startsWith("/api/recipes/")) {
     const id = path.split("/")[3];
+    const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const existing = db.query(`SELECT id, cooked_dates FROM recipes WHERE id = ? AND ${filterCol} = ?${extraWhere}`).get(id, ownerId) as any;
     if (!existing) return json({ error: "菜谱不存在" }, 404);
-    const body = await req.json().catch(() => ({}));
     const parsed = validateRecipePayload(body);
     if (!parsed.value) return json({ error: parsed.error }, 400);
     const recipe = parsed.value;
@@ -800,13 +832,16 @@ export async function handle(req: Request): Promise<Response> {
     return json(rows);
   }
   if (method === "POST" && path === "/api/inventory") {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (familyChanged()) return familyScopeInvalid();
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    if (!name) return json({ error: "请输入食材名称" }, 400);
     // Accumulate if same name AND same unit (including both empty). Different units → keep as separate rows.
     const bodyUnit = (body.unit || "").trim();
     const normalizedAmount = normalizeAmountForStorage(body.amount || "", bodyUnit);
     const existing = db.query(`SELECT id, amount, unit FROM inventory
       WHERE name = ? AND ${filterCol} = ?${extraWhere} AND TRIM(COALESCE(unit, '')) = ?
-      ORDER BY updated_at DESC LIMIT 1`).get(body.name, ownerId, bodyUnit) as any;
+      ORDER BY updated_at DESC LIMIT 1`).get(name, ownerId, bodyUnit) as any;
     if (existing && normalizedAmount) {
       const oldParsed = parseQuantity(existing.amount, existing.unit || "");
       const newParsed = parseQuantity(normalizedAmount, bodyUnit);
@@ -820,16 +855,19 @@ export async function handle(req: Request): Promise<Response> {
     }
     const id = normalizeRecordId(body.id);
     db.query(`INSERT INTO inventory (id, user_id, family_id, name, amount, unit, category, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, userId, scope.familyId, body.name, normalizedAmount, bodyUnit, body.category || "其他", new Date().toISOString());
+      .run(id, userId, scope.familyId, name, normalizedAmount, bodyUnit, body.category || "其他", new Date().toISOString());
     return json({ id, merged: false });
   }
   if (method === "PUT" && path.startsWith("/api/inventory/")) {
     const id = path.split("/")[3];
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (familyChanged()) return familyScopeInvalid();
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    if (!name) return json({ error: "请输入食材名称" }, 400);
     const unit = String(body.unit || "").trim();
     const amount = normalizeAmountForStorage(body.amount || "", unit);
     db.query(`UPDATE inventory SET name=?, amount=?, unit=?, category=?, version=COALESCE(version, 1)+1, updated_at=? WHERE id=? AND ${filterCol}=?${extraWhere}`)
-      .run(body.name, amount, unit, body.category || "其他", new Date().toISOString(), id, ownerId);
+      .run(name, amount, unit, body.category || "其他", new Date().toISOString(), id, ownerId);
     return json({ ok: true });
   }
   if (method === "DELETE" && path.startsWith("/api/inventory/")) {
@@ -865,6 +903,7 @@ export async function handle(req: Request): Promise<Response> {
   // Cooking history
   if (method === "POST" && path === "/api/history") {
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const recipeId = String(body.recipeId || "").trim();
     const requestedCookedAt = String(body.cookedAt || "").trim();
     const parsedCookedAt = new Date(requestedCookedAt);
@@ -969,6 +1008,7 @@ export async function handle(req: Request): Promise<Response> {
   if (method === "PATCH" && path.startsWith("/api/history/")) {
     const historyId = path.split("/")[3];
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const requestedCookedAt = String(body.cookedAt || "").trim();
     const notes = String(body.notes || "").trim();
     const parsedCookedAt = new Date(requestedCookedAt);
@@ -1021,12 +1061,13 @@ export async function handle(req: Request): Promise<Response> {
   // Single dishes and the entire menu share the same atomic cooking logic.
   if (method === "POST" && (path.startsWith("/api/cook/") || path === "/api/cook-batch" || path === "/api/cook-batch/preview")) {
     const body = await req.json().catch(() => ({}));
+    if (familyChanged()) return familyScopeInvalid();
     const batch = path === "/api/cook-batch" || path === "/api/cook-batch/preview";
     const recipeIds = batch ? body?.recipeIds : [path.split("/")[3]];
     try {
       return json(cookRecipes(db, scope, recipeIds, body, path.endsWith("/preview"), batch));
     } catch (error) {
-      if (error instanceof CookingError) return json({ error: error.message }, error.status);
+      if (error instanceof CookingError) return json({ error: error.message, code: error.code }, error.status);
       console.error("Cooking transaction failed:", error);
       return json({ error: "做菜记录保存失败，本次变更已回滚，请稍后重试" }, 500);
     }

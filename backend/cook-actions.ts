@@ -7,7 +7,7 @@ import { formatQuantity, parseQuantity, type UnitConversionRule } from "../unit-
 type Scope = { filterCol: string; extraWhere: string; ownerId: string; familyId: string | null; userId: string };
 
 export class CookingError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: string) { super(message); }
 }
 
 export function cookRecipes(db: Database, scope: Scope, recipeIds: unknown, body: any, preview: boolean, batch: boolean) {
@@ -23,7 +23,7 @@ export function cookRecipes(db: Database, scope: Scope, recipeIds: unknown, body
   const operation = db.transaction(() => {
     const { filterCol, ownerId, extraWhere } = scope;
     if (scope.familyId && !db.query("SELECT 1 FROM family_members WHERE family_id=? AND user_id=?").get(scope.familyId, scope.userId)) {
-      throw new CookingError("家庭成员关系已变化，请刷新后重试", 409);
+      throw new CookingError("家庭成员关系已变化，请刷新后重试", 409, "FAMILY_SCOPE_INVALID");
     }
     const menu = db.query(`SELECT recipe_id FROM today_menu WHERE ${filterCol}=?${extraWhere} ORDER BY recipe_id`).all(ownerId) as any[];
     if (batch && (menu.length !== recipeIds.length || menu.some(row => !recipeIds.includes(row.recipe_id)))) {
@@ -50,6 +50,9 @@ export function cookRecipes(db: Database, scope: Scope, recipeIds: unknown, body
       const item = plan.items.find(item => deduction.inventoryId
         ? item.inventoryId === deduction.inventoryId : item.name === deduction.name && item.inventoryId);
       if (!item) throw new CookingError("扣减的食材不属于本次菜谱");
+      if (deduction.deductionKey !== undefined && deduction.deductionKey !== item.deductionKey) {
+        throw new CookingError(`“${item.name}”的合计用量或换算已变化，请重新确认余量`, 409);
+      }
       if (item.skipDeduction) continue;
       if (manual.has(item.inventoryId)) throw new CookingError("同一份库存只能确认一次剩余量");
       if (deduction.inventoryVersion !== undefined && deduction.inventoryVersion !== null &&

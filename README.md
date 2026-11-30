@@ -62,20 +62,38 @@
 
 ## 本地运行
 
+前端使用 React + TypeScript + Vite，后端继续使用 Bun + SQLite。
+
 ```bash
-# 1. 安装 Bun
-curl -fsSL https://bun.sh/install | bash
+# 首次安装，或依赖有更新时
+bun install --frozen-lockfile
 
-# 2. 启动
-bun run server.ts
-
-# 3. 打开
-open http://localhost:3000
+# 构建前端并启动 Bun，默认端口 3000
+bun start
 ```
 
-首次启动自动创建数据库。停止按 `Ctrl+C`，重启不会丢失数据。
+打开 http://localhost:3000。首次启动自动创建数据库，停止按 `Ctrl+C`，重启不会丢失数据。
+已构建时仍可直接使用 `bun run server.ts` 启动；后端只提供 `dist/` 中的构建产物，缺少构建时会明确提示先执行 `bun run build`。
 
-也可以使用 `bun start` 启动、`bun run dev` 监听开发改动、`bun test` 运行测试，无需安装额外依赖。测试使用临时数据库，不会修改项目现有的 `data.db`。
+开发时分别启动两个终端：
+
+```bash
+# 终端一：Bun API，默认 3000 端口
+bun run dev:server
+
+# 终端二：Vite 前端，默认 5173 端口，/api 自动代理到 3000
+bun run dev
+```
+
+开发时打开 http://localhost:5173，支持组件热更新。
+
+```bash
+bun run typecheck     # TypeScript 严格类型检查
+bun run format:check  # React 源码格式检查
+bun run test          # 先构建，再运行后端和前端纯逻辑测试
+```
+
+测试使用独立临时数据库，不会修改项目现有的 `data.db`。
 
 ## 数据库备份与恢复
 
@@ -100,15 +118,17 @@ open http://localhost:3000
 # 1. 在旧服务仍运行时也可生成一致的 SQLite 备份
 sqlite3 data.db ".backup 'data-before-upgrade.db'"
 
-# 2. 更新项目文件（包括 backend/、frontend/ 和 unit-conversion.ts）
+# 2. 更新代码后安装锁定的依赖并构建前端
+bun install --frozen-lockfile
+bun run build
 
-# 3. 重启；新表会自动创建
+# 3. 按原来的进程管理方式重启 Bun
 bun run server.ts
 ```
 
-更新时保留服务器上的 `data.db`、`data.db-wal`、`data.db-shm`、备份和环境配置，不要用本地数据库覆盖。此次代码整理未改变数据库表结构或启动命令。除根目录文件外，务必上传 `backend/`、`frontend/` 两个目录。
+更新时保留服务器上的 `data.db`、`data.db-wal`、`data.db-shm`、备份和环境配置，不要用本地数据库覆盖。这次 React 迁移不修改数据库结构或 API 协议。可以在服务器按上面的命令构建，也可以在本地构建后上传完整 `dist/`（包括隐藏目录 `.vite/manifest.json`），并更新 `server.ts`、`backend/` 和 `unit-conversion.ts`。请保持 HTML、assets 和 manifest 来自同一次构建。
 
-如果 Nginx 用作反向代理，更新后需要重启 **Bun 进程**以加载新的后端代码，仅重启 Nginx 不会重启 Bun。Nginx 配置不变时通常无需重启；如果由 Nginx 直接提供静态资源，需同步上传新的 `frontend/` 文件，并确保 `.js` 使用 JavaScript MIME 类型。浏览器刷新后加载新页面。
+如果 Nginx 用作反向代理，更新后需要重启 **Bun 进程**以加载新的后端代码，仅重启 Nginx 不会重启 Bun。Nginx 配置不变时通常无需重启；如果由 Nginx 直接提供静态资源，请将静态根目录指向 `dist/`，同步同一版本的 HTML 和 `assets/`，不要把包含数据库的项目根目录作为公开目录。HTML 应及时刷新，带哈希文件名的资源可长期缓存。
 
 旧菜谱中的 `200g`、`2个` 等文本会在扣减时即时解析，因此无需批量改写历史数据。
 首次升级会把每份菜谱现有的 `cooked_dates` 逐条复制到 `cook_history`，原字段保持不变；迁移带版本记录，重复启动不会重复导入。
@@ -137,38 +157,42 @@ JWT_SECRET='请替换为足够长的随机字符串' bun run server.ts
 
 ## 项目结构
 
-```
+```text
 knowingre/
-├── index.html              # 主页面
-├── login.html              # 登录/注册
-├── app.js                  # 页面状态、渲染和交互
-├── styles.css              # 样式与响应式布局
-├── ui.css                  # 厨房手记界面、备料清单和扣减弹窗样式
+├── index.html / login.html     # Vite 的两个页面入口
+├── assets/                    # 书碗标志与浏览器标签图标
 ├── frontend/
-│   ├── api.js              # 登录态和 HTTP 请求
-│   ├── ai-recipe.js        # AI 菜谱解析与校验
-│   ├── download.js         # JSON 与数据库文件下载
-│   └── menu-readiness.js   # 依据实际扣减计划展示备料状态
-├── server.ts               # Bun 启动入口与 API 路由
-├── backend/
-│   ├── database.ts         # 建表、数据迁移和持久化密钥
-│   ├── backup.ts           # SQLite 一致性备份与临时文件清理
-│   ├── ai-prompts.ts       # AI 提示词
-│   ├── recipes.ts          # 菜谱请求校验
-│   ├── cooking.ts          # 库存匹配与扣减计划
-│   ├── cook-actions.ts     # 单道菜与整份菜单的事务提交和并发校验
-│   ├── http.ts             # JSON 响应和通用辅助函数
-│   └── static.ts           # 静态文件白名单
-├── unit-conversion.ts      # 用量解析和单位换算
-├── *.test.ts               # API、备份、换算和迁移测试
-├── package.json            # 启动、开发和测试命令（无额外依赖）
-├── reset-password.ts       # 命令行重置密码
-└── data.db                 # SQLite 数据库（自动生成，不纳入版本管理）
+│   ├── react/
+│   │   ├── App.tsx            # 登录态、导航和按需加载
+│   │   ├── data.tsx           # 当前范围的数据、请求与写入后刷新
+│   │   ├── feedback.tsx       # 提示与确认交互
+│   │   ├── types.ts / api.ts  # 前端类型、鉴权与 AI 流式请求
+│   │   ├── pages/             # 菜单、菜谱、库存和足迹
+│   │   ├── dialogs/           # 编辑、扣减、设置和助手
+│   │   ├── components/        # 通用控件、SVG 图标和原生 dialog
+│   │   └── cooking.ts         # 手动扣减草稿的校验和版本保护
+│   ├── ai-recipe.js           # AI 返回值解析与校验
+│   └── menu-readiness.js      # 根据后端预览展示备料状态
+├── styles.css / ui.css        # 保留现有视觉风格
+├── vite.config.ts / tsconfig.json
+├── dist/                      # 构建产物，包含资源清单，不纳入 Git
+├── server.ts                  # Bun API 与静态资源入口
+├── backend/                   # 数据库、备份、AI、菜谱和扣减事务
+├── unit-conversion.ts         # 共享的单位解析与换算规则
+├── *.test.ts                  # API、备份、换算和迁移测试
+├── bun.lock / package.json    # 锁定依赖与项目命令
+└── data.db                    # 业务数据库，不纳入 Git
 ```
+
+页面和弹窗由 React 组件渲染，不再拼接 HTML 或手动绑定页面事件。
+个人和家庭通过独立的 Provider 边界隔离；切换范围会清理原范围的表单和请求状态。
+菜谱搜索与筛选直接从数据和输入派生，切换页面保留筛选；足迹与弹窗代码按需加载。
+做菜确认继续使用服务端快照、事务和版本校验，前端只收集最终剩余量。
+静态服务根据 Vite manifest 的白名单提供构建资源，源码、数据库和备份不公开。
 
 ## 技术栈
 
-HTML + CSS + Vanilla JS · Bun + SQLite · JWT + bcrypt · OpenAI 兼容 API
+React · TypeScript · Vite · CSS · Bun · SQLite · JWT · OpenAI 兼容 API
 
 ---
 

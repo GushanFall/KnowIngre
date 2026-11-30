@@ -1,0 +1,270 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* Paper, surfaces, and ink */
+  --paper: #f7f8f5;
+  --bg: var(--paper);
+  --surface: #ffffff;
+  --surface-card: var(--surface);
+  --surface-mat: #eff3ee;
+  --surface-soft: #f4f7f2;
+  --stone: #dce5dd;
+  --stone-dark: #bfd0c2;
+  --border: var(--stone);
+  --border-strong: var(--stone-dark);
+  --border-dashed: #e5ece6;
+  --ink: #1e332a;
+  --ink-soft: #4e655b;
+  --ink-muted: #74887e;
+  --text: var(--ink);
+  --text-secondary: var(--ink-soft);
+  --text-muted: var(--ink-muted);
+  /* A deeper ink keeps small labels readable on tinted surfaces. */
+  --text-muted-readable: #53675d;
+
+  /* Kitchen scope */
+  --pine: #2e6a4f;
+  --pine-ghost: #e8f3ec;
+  --clay: var(--pine);
+  --clay-deep: #23523d;
+  --clay-ghost: var(--pine-ghost);
+  --primary: var(--clay);
+  --primary-hover: var(--clay-deep);
+  --primary-ghost: var(--clay-ghost);
+  --herb: var(--clay);
+  --herb-ghost: var(--clay-ghost);
+  --success: var(--herb);
+  --success-ghost: var(--herb-ghost);
+  --indigo: var(--primary);
+  --indigo-ghost: var(--surface-soft);
+  --highlight: var(--primary);
+
+  /* Semantic accents */
+  --terracotta: #c46345;
+  --terracotta-deep: #a54e33;
+  --terracotta-ink: #b05136;
+  --terracotta-ghost: #fdf0eb;
+  --terracotta-hover: #fae8e0;
+  --terracotta-border: #efc7ba;
+  --chili: var(--terracotta-deep);
+  --chili-ghost: var(--terracotta-ghost);
+  --danger: var(--chili);
+  --danger-ghost: var(--chili-ghost);
+  --ochre: #b57a24;
+  --ochre-ink: #96621b;
+  --ochre-ghost: #fbf3e2;
+  --gold: var(--ochre);
+  --gold-ghost: var(--ochre-ghost);
+  --warning: var(--ochre-ink);
+  --warning-ghost: var(--ochre-ghost);
+  --celadon: #3b7077;
+  --celadon-ink: #35666d;
+  --celadon-ghost: #e8f3f4;
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  /* Shadow — layered for depth, now using green-black ink */
+  --shadow-xs: 0 1px 2px rgba(30, 51, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(30, 51, 42, 0.06);
+  --shadow: 0 4px 16px rgba(30, 51, 42, 0.07);
+  --shadow-lg: 0 12px 32px rgba(30, 51, 42, 0.1);
+  --shadow-xl: 0 20px 48px rgba(30, 51, 42, 0.13);
+
+  /* Type */
+  --font-display: "Songti SC", "Noto Serif SC", "Palatino", "Georgia", serif;
+  --font-body:
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Code", monospace;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0.06, 0.68, 0.19);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+:root[data-scope="family"] {
+  --clay: var(--celadon);
+  --clay-deep: #2d585e;
+  --clay-ghost: var(--celadon-ghost);
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  position: relative;
+}
+
+.brand-mark {
+  display: block;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 34.125px;
+  object-fit: contain;
+}
+
+.brand-en {
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted-readable);
+  letter-spacing: 0.06em;
+  margin-left: 2px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 20px;
+  height: 42px;
+  border: 1.5px solid var(--border);
+  border-radius: 9px;
+  font-size: 0.88rem;
+  font-family: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--text);
+  white-space: nowrap;
+  transition: all 0.2s var(--ease-out);
+  line-height: 1;
+  box-shadow: none;
+}
+
+.btn:hover {
+  background: var(--primary-ghost);
+  border-color: var(--clay);
+  color: var(--clay);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: var(--clay);
+  color: #fff;
+  border-color: var(--clay);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  background: var(--clay-deep);
+  border-color: var(--clay-deep);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-full {
+  width: 100%;
+}
+
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 4px;
+}
+
+::selection {
+  color: var(--ink);
+  background: var(--border-strong);
+}
+
+input,
+textarea {
+  caret-color: var(--clay);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted-readable);
+  opacity: 1;
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 2px;
+}
+
+button:disabled,
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.form-fields {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Keep desktop font shorthands from reintroducing iOS focus zoom. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.script-notice {
+  width: min(100% - 48px, 440px);
+  margin: clamp(32px, 12vh, 120px) auto 0;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+}
+
+.script-notice h1 {
+  font: 700 1.35rem var(--font-display);
+  color: var(--text);
+  margin-bottom: 8px;
+}
