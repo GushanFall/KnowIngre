@@ -1,4 +1,21 @@
+import { normalizeIngredientKey } from "../../unit-conversion";
 import type { CookItem, Deduction } from "./types";
+
+export function cookStockNotices(items: CookItem[]) {
+  const missing = new Map<string, string>();
+  const pantry = new Map<string, string>();
+  for (const item of items) {
+    const group = !item.inventoryId
+      ? missing
+      : item.skipDeduction
+        ? pantry
+        : null;
+    if (!group) continue;
+    const key = normalizeIngredientKey(item.name) || item.name;
+    if (!group.has(key)) group.set(key, item.name);
+  }
+  return { missing: [...missing.values()], pantry: [...pantry.values()] };
+}
 export interface CookDraft {
   remaining: string;
   unit: string;

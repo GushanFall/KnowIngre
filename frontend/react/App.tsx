@@ -3,39 +3,49 @@ import {
   Activity,
   Component,
   Suspense,
-  lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useState,
   type ReactNode,
 } from "react";
 import { api, clearToken, getToken, USER_KEY } from "./api";
 import { KitchenProvider, refreshErrorMessage, useKitchen } from "./data";
-import { FeedbackProvider, errorMessage } from "./feedback";
+import { FeedbackProvider, errorMessage, useFeedback } from "./feedback";
 import { ChatProvider } from "./chat";
-import type { FamilyInfo, Scope, Tab, User } from "./types";
+import type { ActiveDialog, FamilyInfo, Scope, Tab, User } from "./types";
 import { Icon, type IconName } from "./components/Icon";
 import { AsyncButton, ErrorNotice } from "./components/Controls";
 import { Modal, ModalNoticeContext } from "./components/Modal";
 import Menu from "./pages/Menu";
 import Recipes from "./pages/Recipes";
 import Inventory from "./pages/Inventory";
-const History = lazy(() => import("./pages/History"));
-const RecipeDialog = lazy(() => import("./dialogs/RecipeDialog"));
-const InventoryDialog = lazy(() => import("./dialogs/InventoryDialog"));
-const CookDialog = lazy(() => import("./dialogs/CookDialog"));
-const SettingsDialog = lazy(() => import("./dialogs/SettingsDialog"));
-const AssistantDialog = lazy(() => import("./dialogs/AssistantDialog"));
-const HistoryEntryDialog = lazy(() =>
-  import("./dialogs/HistoryDialogs").then((module) => ({
-    default: module.HistoryEntryDialog,
-  })),
-);
-const HistoryRecordsDialog = lazy(() =>
-  import("./dialogs/HistoryDialogs").then((module) => ({
-    default: module.HistoryRecordsDialog,
-  })),
-);
+import CookDialog from "./dialogs/CookDialog";
+import { DelayedFallback } from "./components/DelayedFallback";
+import { SlidingIndicator } from "./components/SlidingIndicator";
+import {
+  AssistantDialog,
+  History,
+  HistoryEntryDialog,
+  HistoryRecordsDialog,
+  InventoryDialog,
+  RecipeDialog,
+  SettingsDialog,
+  preloadAssistantDialog,
+  preloadHistoryEntryDialog,
+  preloadHistoryPage,
+  preloadHistoryRecordsDialog,
+  preloadInventoryDialog,
+  preloadRecipeDialog,
+  preloadSettingsDialog,
+} from "./dialog-loaders";
+
+function preloadHistory() {
+  preloadHistoryPage();
+  preloadHistoryEntryDialog();
+  preloadHistoryRecordsDialog();
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -47,6 +57,15 @@ export default function App() {
     </ErrorBoundary>
   );
 }
+type WorkspaceControls = {
+  familyId: string | null;
+  ready: boolean;
+  loading: boolean;
+  dialogOpen: boolean;
+  blocked: boolean;
+  open: (dialog: ActiveDialog) => void;
+};
+
 function AuthenticatedApp() {
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState("");
@@ -57,6 +76,14 @@ function AuthenticatedApp() {
   }, []);
   const [tab, setTab] = useState<Tab>("menu");
   const [switching, setSwitching] = useState(false);
+  const [controls, setControls] = useState<WorkspaceControls>();
+  const currentControls =
+    controls?.familyId === familyId ? controls : undefined;
+  function navigate(value: Tab) {
+    if (value === tab) return;
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    setTab(value);
+  }
   useEffect(() => {
     if (!getToken()) {
       location.replace("/login.html");
@@ -108,36 +135,191 @@ function AuthenticatedApp() {
       </div>
     );
   return (
-    <KitchenProvider
-      key={familyId ?? "personal"}
-      familyId={familyId}
-      onFamilyInvalid={leaveInvalidScope}
-    >
-      <Workspace
-        user={user}
-        changeScope={changeScope}
-        switching={switching}
-        tab={tab}
-        changeTab={setTab}
-      />
-    </KitchenProvider>
+    <>
+      {!currentControls?.blocked ? (
+        <WorkspaceHeader
+          user={user}
+          scope={scope}
+          tab={tab}
+          navigate={navigate}
+          controls={currentControls}
+          switching={switching}
+          changeScope={changeScope}
+        />
+      ) : null}
+      <KitchenProvider
+        key={familyId ?? "personal"}
+        familyId={familyId}
+        onFamilyInvalid={leaveInvalidScope}
+      >
+        <Workspace
+          user={user}
+          changeScope={changeScope}
+          tab={tab}
+          navigate={navigate}
+          onControlsChange={setControls}
+        />
+      </KitchenProvider>
+    </>
+  );
+}
+function WorkspaceHeader({
+  user,
+  scope,
+  tab,
+  navigate,
+  controls,
+  switching,
+  changeScope,
+}: {
+  user: User;
+  scope: Scope;
+  tab: Tab;
+  navigate: (tab: Tab) => void;
+  controls?: WorkspaceControls;
+  switching: boolean;
+  changeScope: (scope: Scope) => Promise<void>;
+}) {
+  const { notify } = useFeedback();
+  const tabs: { key: Tab; name: string; icon: IconName }[] = [
+    { key: "menu", name: "今日菜单", icon: "menu" },
+    { key: "recipes", name: "菜谱库", icon: "book" },
+    { key: "inventory", name: "食材库存", icon: "box" },
+    { key: "history", name: "烹饪足迹", icon: "chart" },
+  ];
+  return (
+    <div className="workspace-header">
+      <header className="app-header">
+        <div className="header-inner">
+          <div className="brand">
+            <BrandMark />
+            <div className="brand-text">
+              <h1>
+                知食分子 <span className="brand-en">KnowIngre</span>
+              </h1>
+              <span className="subtitle">吃，是一门学问</span>
+            </div>
+          </div>
+          <div className="header-tools">
+            <span id="headerUsername" title={user.username}>
+              {user.username}
+            </span>
+            <div
+              className="scope-toggle sliding-control"
+              role="group"
+              aria-label="数据范围"
+              aria-busy={switching}
+            >
+              <SlidingIndicator activeKey={scope} />
+              {(["personal", "family"] as const).map((value) => (
+                <button
+                  type="button"
+                  key={value}
+                  className={`scope-btn${scope === value ? " active" : ""}`}
+                  aria-pressed={scope === value}
+                  disabled={
+                    switching ||
+                    !controls ||
+                    controls.dialogOpen ||
+                    controls.loading
+                  }
+                  onClick={() =>
+                    void changeScope(value).catch((error) =>
+                      notify(errorMessage(error), "error"),
+                    )
+                  }
+                >
+                  <Icon name={value === "personal" ? "user" : "users"} />
+                  {value === "personal" ? "个人" : "家庭"}
+                </button>
+              ))}
+            </div>
+            <button
+              className="kitchen-fab"
+              onPointerEnter={preloadAssistantDialog}
+              onFocus={preloadAssistantDialog}
+              title="厨房灵感"
+              aria-label="打开厨房灵感"
+              disabled={!controls?.ready}
+              onClick={() => controls?.open({ kind: "assistant" })}
+            >
+              <span className="kitchen-fab-icon">
+                <Icon name="sparkle" className="icon-lg" />
+              </span>
+              <span>厨房灵感</span>
+            </button>
+            <button
+              className="btn-icon"
+              aria-label="退出登录"
+              title="退出登录"
+              onClick={() => {
+                clearToken();
+                location.assign("/login.html");
+              }}
+            >
+              <Icon name="logout" />
+            </button>
+            <button
+              className="btn-icon"
+              aria-label="设置"
+              title="设置"
+              onPointerEnter={preloadSettingsDialog}
+              onFocus={preloadSettingsDialog}
+              disabled={!controls?.ready}
+              onClick={() => controls?.open({ kind: "settings" })}
+            >
+              <Icon name="settings" />
+            </button>
+          </div>
+        </div>
+      </header>
+      <nav className="tab-bar" aria-label="主导航">
+        <div className="tab-bar-inner sliding-control">
+          <SlidingIndicator activeKey={tab} />
+          {tabs.map((item) => (
+            <button
+              className={`tab${tab === item.key ? " active" : ""}`}
+              key={item.key}
+              aria-current={tab === item.key ? "page" : undefined}
+              onPointerEnter={
+                item.key === "history" ? preloadHistory : undefined
+              }
+              onFocus={item.key === "history" ? preloadHistory : undefined}
+              onClick={() => navigate(item.key)}
+            >
+              <span className="tab-icon">
+                <Icon name={item.icon} />
+              </span>
+              {item.name}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </div>
   );
 }
 function Workspace({
   user,
   changeScope,
-  switching,
   tab,
-  changeTab,
+  navigate,
+  onControlsChange,
 }: {
   user: User;
   changeScope: (scope: Scope) => Promise<void>;
-  switching: boolean;
   tab: Tab;
-  changeTab: (tab: Tab) => void;
+  navigate: (tab: Tab) => void;
+  onControlsChange: (controls: WorkspaceControls) => void;
 }) {
   const { state, actions } = useKitchen();
-  const { scope } = state;
+  const { scope, familyId, loading } = state;
+  const ready = !!state.data;
+  const dialogOpen = !!state.dialog;
+  const blocked = !ready && !!state.error;
+  const { open } = actions;
+  useLayoutEffect(() => {
+    onControlsChange({ familyId, ready, loading, dialogOpen, blocked, open });
+  }, [familyId, ready, loading, dialogOpen, blocked, open, onControlsChange]);
   useEffect(() => {
     const { dataset } = document.documentElement;
     const previous = dataset.scope;
@@ -147,6 +329,21 @@ function Workspace({
       else dataset.scope = previous;
     };
   }, [scope]);
+  useEffect(() => {
+    if (!ready) return;
+    const preloadDialogs = () => {
+      preloadRecipeDialog();
+      preloadInventoryDialog();
+      preloadAssistantDialog();
+      preloadSettingsDialog();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(preloadDialogs);
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(preloadDialogs, 250);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   const refreshNotice =
     state.error && state.data ? (
@@ -159,13 +356,7 @@ function Workspace({
   const familyNotice = state.scopeInvalid ? (
     <ErrorNotice message="当前家庭状态已失效。如窗口里有未保存内容请先复制，关掉窗口后会自动切回个人厨房。" />
   ) : null;
-  function navigate(value: Tab) {
-    if (value === tab) return;
-    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
-    changeTab(value);
-    if (!visited.has(value))
-      setVisited((previous) => new Set([...previous, value]));
-  }
+  if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
   if (!state.data && state.error)
     return (
       <div className="app-load-screen">
@@ -179,97 +370,8 @@ function Workspace({
         </ErrorNotice>
       </div>
     );
-  const tabs: { key: Tab; name: string; icon: IconName }[] = [
-    { key: "menu", name: "今日菜单", icon: "menu" },
-    { key: "recipes", name: "菜谱库", icon: "book" },
-    { key: "inventory", name: "食材库存", icon: "box" },
-    { key: "history", name: "烹饪足迹", icon: "chart" },
-  ];
   return (
     <>
-      <div className="workspace-header">
-        <header className="app-header">
-          <div className="header-inner">
-            <div className="brand">
-              <BrandMark />
-              <div className="brand-text">
-                <h1>
-                  知食分子 <span className="brand-en">KnowIngre</span>
-                </h1>
-                <span className="subtitle">吃，是一门学问</span>
-              </div>
-            </div>
-            <div className="header-tools">
-              <span id="headerUsername" title={user.username}>
-                {user.username}
-              </span>
-              <div className="scope-toggle" role="group" aria-label="数据范围">
-                {(["personal", "family"] as const).map((value) => (
-                  <AsyncButton
-                    key={value}
-                    className={`scope-btn${state.scope === value ? " active" : ""}`}
-                    aria-pressed={state.scope === value}
-                    disabled={switching || !!state.dialog || state.loading}
-                    onClick={() => changeScope(value)}
-                  >
-                    <Icon name={value === "personal" ? "user" : "users"} />
-                    {value === "personal" ? "个人" : "家庭"}
-                  </AsyncButton>
-                ))}
-              </div>
-              <button
-                className="kitchen-fab"
-                title="厨房灵感"
-                aria-label="打开厨房灵感"
-                disabled={!state.data}
-                onClick={() => actions.open({ kind: "assistant" })}
-              >
-                <span className="kitchen-fab-icon">
-                  <Icon name="sparkle" className="icon-lg" />
-                </span>
-                <span>厨房灵感</span>
-              </button>
-              <button
-                className="btn-icon"
-                aria-label="退出登录"
-                title="退出登录"
-                onClick={() => {
-                  clearToken();
-                  location.assign("/login.html");
-                }}
-              >
-                <Icon name="logout" />
-              </button>
-              <button
-                className="btn-icon"
-                aria-label="设置"
-                title="设置"
-                disabled={!state.data}
-                onClick={() => actions.open({ kind: "settings" })}
-              >
-                <Icon name="settings" />
-              </button>
-            </div>
-          </div>
-        </header>
-        <nav className="tab-bar" aria-label="主导航">
-          <div className="tab-bar-inner">
-            {tabs.map((item) => (
-              <button
-                className={`tab${tab === item.key ? " active" : ""}`}
-                key={item.key}
-                aria-current={tab === item.key ? "page" : undefined}
-                onClick={() => navigate(item.key)}
-              >
-                <span className="tab-icon">
-                  <Icon name={item.icon} />
-                </span>
-                {item.name}
-              </button>
-            ))}
-          </div>
-        </nav>
-      </div>
       <main className="content" aria-busy={state.loading}>
         {!state.data ? (
           <div
@@ -302,7 +404,13 @@ function Workspace({
                 <ErrorBoundary
                   fallback={<ChunkNotice message="暂时无法打开烹饪足迹。" />}
                 >
-                  <Suspense fallback={<p role="status">正在打开烹饪足迹…</p>}>
+                  <Suspense
+                    fallback={
+                      <DelayedFallback>
+                        <p role="status">正在打开烹饪足迹…</p>
+                      </DelayedFallback>
+                    }
+                  >
                     <History />
                   </Suspense>
                 </ErrorBoundary>
@@ -341,9 +449,11 @@ function Workspace({
         >
           <Suspense
             fallback={
-              <Modal title="正在打开…" onClose={actions.close}>
-                <p role="status">正在加载界面…</p>
-              </Modal>
+              <DelayedFallback>
+                <Modal title="正在打开…" onClose={actions.close}>
+                  <p role="status">正在加载界面…</p>
+                </Modal>
+              </DelayedFallback>
             }
           >
             <ModalNoticeContext
@@ -386,7 +496,9 @@ function Dialogs({
     case "settings":
       return <SettingsDialog user={user} changeScope={changeScope} />;
     case "assistant":
-      return <AssistantDialog />;
+      return (
+        <AssistantDialog key={state.familyId ?? "personal"} userId={user.id} />
+      );
     case "history-records":
       return <HistoryRecordsDialog />;
     case "history-entry":

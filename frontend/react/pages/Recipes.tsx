@@ -1,8 +1,11 @@
+import { preloadRecipeDialog } from "../dialog-loaders";
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback } from "../feedback";
 import type { Recipe } from "../types";
 import { missingIngredients, relativeDate } from "../utils";
+import { matchDishStyle } from "../dish-icon";
+import { DishMark } from "../components/DishMark";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
 import { AsyncButton, EmptyState, PageHeader } from "../components/Controls";
@@ -11,13 +14,17 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
   const { state, actions } = useKitchen();
   const { notify } = useFeedback();
   const inMenu = data.todayMenu.includes(recipe.id);
+  const { kind, tone } = matchDishStyle(recipe);
   const missing = missingIngredients(recipe, data.inventory).length;
   return (
     <article className={`recipe-card${inMenu ? " in-menu" : ""}`}>
       <h3 className="card-name">
+        <DishMark kind={kind} tone={tone} />
         <button
           type="button"
           className="recipe-card-open"
+          onPointerEnter={preloadRecipeDialog}
+          onFocus={preloadRecipeDialog}
           onClick={() => actions.open({ kind: "recipe", id: recipe.id })}
         >
           {recipe.name}
@@ -182,6 +189,8 @@ export default function Recipes() {
         </AsyncButton>
         <button
           className="btn btn-primary"
+          onPointerEnter={preloadRecipeDialog}
+          onFocus={preloadRecipeDialog}
           onClick={() => actions.open({ kind: "recipe" })}
         >
           <Icon name="plus" />

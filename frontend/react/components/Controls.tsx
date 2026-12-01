@@ -11,9 +11,11 @@ export function AsyncButton({
   children,
   className = "btn",
   disabled,
+  pendingContent = "处理中…",
   ...props
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
   onClick: () => Promise<unknown>;
+  pendingContent?: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
@@ -39,7 +41,7 @@ export function AsyncButton({
         }
       }}
     >
-      {pending ? "处理中…" : children}
+      {pending ? pendingContent : children}
     </button>
   );
 }

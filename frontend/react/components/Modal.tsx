@@ -20,6 +20,7 @@ export function Modal({
   onClose,
   children,
   footer,
+  bodyHeader,
   headerIcon,
   descriptionId,
   initialFocusRef,
@@ -30,6 +31,7 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  bodyHeader?: ReactNode;
   headerIcon?: ReactNode;
   descriptionId?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
@@ -107,6 +109,9 @@ export function Modal({
             <Icon name="xmark" />
           </button>
         </header>
+        {bodyHeader ? (
+          <div className="modal-body-header">{bodyHeader}</div>
+        ) : null}
         <div className="modal-body">
           {notice}
           {children}

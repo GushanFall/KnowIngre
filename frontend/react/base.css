@@ -1,3 +1,21 @@
+@property --clay {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #2e6a4f;
+}
+
+@property --clay-deep {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #23523d;
+}
+
+@property --clay-ghost {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e8f3ec;
+}
+
 *,
 *::before,
 *::after {
@@ -69,6 +87,7 @@
 
   /* Shape */
   --radius-sm: 8px;
+  --radius-md: 12px;
   --radius: 14px;
   --radius-lg: 20px;
   --radius-xl: 28px;
@@ -87,10 +106,15 @@
   --font-mono: "SF Mono", "Cascadia Code", monospace;
 
   /* Motion */
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-in: cubic-bezier(0.55, 0.06, 0.68, 0.19);
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition:
+    --clay 200ms var(--ease-out),
+    --clay-deep 200ms var(--ease-out),
+    --clay-ghost 200ms var(--ease-out);
 }
 
 :root[data-scope="family"] {
@@ -101,6 +125,7 @@
 
 html {
   font-size: 16px;
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -149,7 +174,12 @@ body {
   background: var(--surface);
   color: var(--text);
   white-space: nowrap;
-  transition: all 0.2s var(--ease-out);
+  transition:
+    background-color 180ms var(--ease-out),
+    border-color 180ms var(--ease-out),
+    color 180ms var(--ease-out),
+    box-shadow 180ms var(--ease-out),
+    transform 140ms var(--ease-enter);
   line-height: 1;
   box-shadow: none;
 }
@@ -160,8 +190,10 @@ body {
   color: var(--clay);
 }
 
-.btn:active {
-  transform: scale(0.97);
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
 }
 
 .btn-primary {
@@ -199,6 +231,16 @@ textarea {
   caret-color: var(--clay);
 }
 
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--text-muted-readable);
@@ -229,12 +271,57 @@ button:disabled,
   min-width: 0;
 }
 
+/* Shared by the workspace and the isolated sign-in entry. */
+.sliding-control {
+  position: relative;
+  isolation: isolate;
+}
+
+.sliding-control > button {
+  position: relative;
+  z-index: 1;
+  transition:
+    color 200ms var(--ease-out),
+    background-color 200ms var(--ease-out),
+    transform 140ms var(--ease-enter);
+}
+
+.sliding-control > button:focus-visible {
+  z-index: 2;
+}
+
+.sliding-indicator {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 0;
+  pointer-events: none;
+  visibility: hidden;
+  border-radius: var(--indicator-radius, 999px);
+  background: var(--indicator-fill, var(--surface));
+  box-shadow: var(--indicator-shadow, none);
+}
+
+.sliding-indicator[data-positioned] {
+  visibility: visible;
+  transition:
+    transform 240ms var(--ease-enter),
+    width 240ms var(--ease-enter),
+    height 240ms var(--ease-enter),
+    background-color 200ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sliding-control > button:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }

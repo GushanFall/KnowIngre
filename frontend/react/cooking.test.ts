@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { buildCookPlan } from "../../backend/cooking";
-import { cookDrafts, cookDeductions } from "./cooking";
+import { cookDrafts, cookDeductions, cookStockNotices } from "./cooking";
 import type { CookItem, KitchenData } from "./types";
 import {
   initialKitchenSnapshot,
@@ -21,6 +21,24 @@ const inventory = [
 const unresolved = () =>
   buildCookPlan([{ name: "番茄", amount: "300g" }], inventory, [])
     .items as CookItem[];
+test("stock notices list ingredients shared by multiple recipes only once", () => {
+  const items = buildCookPlan(
+    [
+      { name: "土豆", amount: "1个" },
+      { name: "姜", amount: "1片" },
+      { name: "土豆（去皮）", amount: "2个" },
+      { name: "生抽", amount: "2勺" },
+      { name: "姜", amount: "2片" },
+    ],
+    [{ id: "soy", name: "生抽", amount: "适量", category: "调料" }],
+    [],
+  ).items as CookItem[];
+  const soy = items.find((item) => item.name === "生抽")!;
+  expect(cookStockNotices([...items, { ...soy, name: "生 抽" }])).toEqual({
+    missing: ["土豆", "姜"],
+    pantry: ["生抽"],
+  });
+});
 test("unresolved units require explicit remaining stock or keep/remove intent", () => {
   const items = unresolved();
   const drafts = cookDrafts(items);

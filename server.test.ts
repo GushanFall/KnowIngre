@@ -1,7 +1,11 @@
-import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import dns from "node:dns";
+import https from "node:https";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { Database } from "bun:sqlite";
 
 const testDirectory = mkdtempSync(join(tmpdir(), "knowingre-server-"));
@@ -11,9 +15,11 @@ process.env.OPEN_REGISTRATION = "1";
 
 let handle: (request: Request) => Promise<Response>;
 let token = "";
+let emptyRegistrationStatus: Awaited<ReturnType<typeof request>>;
 
-async function request(path: string, method = "GET", body?: unknown, authToken = token) {
+async function request(path: string, method = "GET", body?: unknown, authToken = token, clientIp?: string) {
   const headers: Record<string, string> = {};
+  if (clientIp) headers["x-forwarded-for"] = clientIp;
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await handle(new Request(`http://localhost${path}`, {
@@ -26,9 +32,345 @@ async function request(path: string, method = "GET", body?: unknown, authToken =
 
 beforeAll(async () => {
   ({ handle } = await import("./server"));
-  const registered = await request("/api/auth/register", "POST", { username: "测试用户", password: "test1234" });
-  expect(registered.status).toBe(200);
-  token = registered.data.token;
+  delete process.env.OPEN_REGISTRATION;
+  try {
+    emptyRegistrationStatus = await request("/api/auth/registration-status", "GET", undefined, "");
+    const registered = await request("/api/auth/register", "POST", { username: "测试用户", password: "test1234" });
+    expect(registered.status).toBe(200);
+    expect(registered.data.user.isAdmin).toBe(true);
+    token = registered.data.token;
+  } finally {
+    process.env.OPEN_REGISTRATION = "1";
+  }
+});
+
+describe("registration invitations", () => {
+  const path = "/api/admin/invite-codes";
+  let registrationClient = 0;
+  function register(username: string, inviteCode?: string) {
+    return request("/api/auth/register", "POST", {
+      username, password: "test1234", inviteCode,
+    }, "", `192.0.2.${++registrationClient}`);
+  }
+
+  async function requireInvite<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = process.env.OPEN_REGISTRATION;
+    delete process.env.OPEN_REGISTRATION;
+    try {
+      return await fn();
+    } finally {
+      if (previous === undefined) delete process.env.OPEN_REGISTRATION;
+      else process.env.OPEN_REGISTRATION = previous;
+    }
+  }
+
+  async function newInvite(maxUses?: number) {
+    const result = await request(path, "POST", { maxUses });
+    expect(result.status).toBe(200);
+    return result.data;
+  }
+
+  async function listInvite(id: string) {
+    const list = await request(path);
+    expect(list.status).toBe(200);
+    return list.data.find((item: { id: string }) => item.id === id);
+  }
+
+  test("reports first-use, invite-required, and open registration status", async () => {
+    expect(emptyRegistrationStatus).toEqual({
+      status: 200, data: { enabled: true, requiresInviteCode: false },
+    });
+    const status = () => request("/api/auth/registration-status", "GET", undefined, "");
+    await requireInvite(async () => {
+      expect(await status()).toEqual({
+        status: 200, data: { enabled: true, requiresInviteCode: true },
+      });
+    });
+    expect(await status()).toEqual({
+      status: 200, data: { enabled: true, requiresInviteCode: false },
+    });
+    const open = await register("开放注册普通账号");
+    expect(open.status).toBe(200);
+    expect(open.data.user.isAdmin).toBe(false);
+  });
+
+  test("rejects unauthenticated and non-admin requests", async () => {
+    const member = await register("邀请权限普通成员");
+    expect(member.status).toBe(200);
+    for (const [endpoint, method, body] of [
+      [path, "GET", undefined],
+      [path, "POST", { maxUses: 2 }],
+      [`${path}/unknown`, "DELETE", undefined],
+      ["/api/admin/users", "GET", undefined],
+      ["/api/admin/reset-password", "POST", {}],
+    ] as const) {
+      expect((await request(endpoint, method, body, "")).status).toBe(401);
+      expect((await request(endpoint, method, body, member.data.token)).status).toBe(403);
+    }
+  });
+
+  test("creates unique formatted codes, validates usage limits, and lists newest first", async () => {
+    const one = await newInvite();
+    const next = await newInvite(100);
+    expect(one.code).toMatch(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/);
+    expect(next.code).not.toBe(one.code);
+    expect(one).toMatchObject({
+      max_uses: 1, used_count: 0, remaining: 1,
+      creator_name: "测试用户", created_at: expect.any(String), last_used_at: null,
+    });
+    expect(next).toMatchObject({ max_uses: 100, used_count: 0, remaining: 100 });
+    for (const maxUses of [0, 101, 1.5, -1, "2", null, true]) {
+      expect((await request(path, "POST", { maxUses })).status).toBe(400);
+    }
+    const list = await request(path);
+    expect(list.data.slice(0, 2)).toEqual([next, one]);
+  });
+
+  test("rejects missing, invalid, and duplicate-account requests before hashing", async () => {
+    const invite = await newInvite(2);
+    await requireInvite(async () => {
+      const hash = spyOn(Bun.password, "hash");
+      try {
+        expect(await register("缺少邀请码")).toEqual({
+          status: 400, data: { error: "请输入管理员分享的邀请码" },
+        });
+        expect(await register("无效邀请码", " invalid ")).toEqual({
+          status: 403, data: { error: "邀请码无效或已用完" },
+        });
+        expect(await register("测试用户", invite.code)).toEqual({
+          status: 409, data: { error: "用户名已被占用" },
+        });
+        expect(hash).not.toHaveBeenCalled();
+      } finally {
+        hash.mockRestore();
+      }
+      expect(await listInvite(invite.id)).toMatchObject({ used_count: 0, remaining: 2, last_used_at: null });
+    });
+  });
+
+  test("accepts lowercase, whitespace, and unhyphenated codes up to their limit", async () => {
+    const invite = await newInvite(2);
+    await requireInvite(async () => {
+      const lower = invite.code.toLowerCase();
+      expect((await register("持码厨房一", ` ${lower} `)).data.user.isAdmin).toBe(false);
+      expect((await register("持码厨房二", lower.replace("-", ""))).status).toBe(200);
+      expect((await register("持码厨房三", invite.code)).status).toBe(403);
+    });
+    expect(await listInvite(invite.id)).toMatchObject({
+      used_count: 2, remaining: 0, last_used_at: expect.any(String),
+    });
+  });
+
+  test("only one concurrent registration can spend the final use", async () => {
+    const invite = await newInvite(1);
+    await requireInvite(async () => {
+      const results = await Promise.all([
+        register("竞抢邀请码甲", invite.code),
+        register("竞抢邀请码乙", invite.code),
+      ]);
+      expect(results.map(({ status }) => status).sort()).toEqual([200, 403]);
+      expect(await listInvite(invite.id)).toMatchObject({ used_count: 1, remaining: 0 });
+    });
+  });
+
+  test("rolls back the account and use counter if creating settings fails", async () => {
+    const invite = await newInvite(1);
+    const connection = new Database(process.env.KNOWINGRE_DB_PATH!);
+    await requireInvite(async () => {
+      connection.exec(`
+        CREATE TRIGGER simulate_registration_failure BEFORE INSERT ON settings
+        WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND username = '邀请回滚账号')
+        BEGIN SELECT RAISE(ABORT, 'test registration failure'); END
+      `);
+      try {
+        expect((await register("邀请回滚账号", invite.code)).status).toBe(500);
+        expect(await listInvite(invite.id)).toMatchObject({ used_count: 0, remaining: 1, last_used_at: null });
+        expect(connection.query("SELECT 1 FROM users WHERE username = ?").get("邀请回滚账号")).toBeNull();
+      } finally {
+        connection.exec("DROP TRIGGER simulate_registration_failure");
+        connection.close();
+      }
+      expect((await register("邀请回滚账号", invite.code)).status).toBe(200);
+    });
+  });
+
+  test("revokes unused capacity immediately and reports unknown IDs as missing", async () => {
+    const invite = await newInvite(2);
+    await requireInvite(async () => {
+      expect((await register("删除邀请前", invite.code)).status).toBe(200);
+      const detailPath = `${path}/${invite.id}`;
+      expect(await request(detailPath, "DELETE")).toEqual({ status: 200, data: { ok: true } });
+      expect(await listInvite(invite.id)).toBeUndefined();
+      expect((await request(detailPath, "DELETE")).status).toBe(404);
+      expect((await register("删除邀请后", invite.code)).status).toBe(403);
+    });
+  });
+});
+
+describe("batch member administration", () => {
+  const resetPath = "/api/admin/reset-password";
+  const deletePath = "/api/admin/users/delete";
+  const previousPassword = "test1234";
+  const nextPassword = "new-test-pass";
+  let clientId = 0;
+
+  async function registerMember(username: string) {
+    const result = await request("/api/auth/register", "POST", {
+      username, password: previousPassword,
+    }, "", `203.0.113.${++clientId}`);
+    expect(result.status).toBe(200);
+    return { id: result.data.user.id as string, token: result.data.token as string, username };
+  }
+
+  function login(username: string, password: string) {
+    return request("/api/auth/login", "POST", { username, password }, "", `203.0.113.${++clientId}`);
+  }
+
+  test("requires an administrator for both batch endpoints", async () => {
+    const member = await registerMember("批量管理普通用户");
+    expect((await request(resetPath, "POST", { userIds: [member.id], newPassword: nextPassword }, member.token)).status).toBe(403);
+    expect((await request(deletePath, "POST", { userIds: [member.id] }, member.token)).status).toBe(403);
+    expect((await request(deletePath, "POST", { userIds: [member.id] }, "")).status).toBe(401);
+  });
+
+  test("resets selected accounts with one hash and still accepts the single-user shape", async () => {
+    const first = await registerMember("批量重置甲");
+    const second = await registerMember("批量重置乙");
+    const hash = spyOn(Bun.password, "hash");
+    try {
+      expect(await request(resetPath, "POST", {
+        userIds: [first.id, ` ${first.id} `, second.id, 1, "", null, "unknown"],
+        newPassword: nextPassword,
+      })).toEqual({ status: 200, data: { ok: true, count: 2 } });
+      expect(hash).toHaveBeenCalledTimes(1);
+    } finally {
+      hash.mockRestore();
+    }
+    for (const { username } of [first, second]) {
+      expect((await login(username, previousPassword)).status).toBe(401);
+      expect((await login(username, nextPassword)).status).toBe(200);
+    }
+    expect(await request(resetPath, "POST", { userId: first.id, newPassword: previousPassword })).toEqual({
+      status: 200, data: { ok: true, count: 1 },
+    });
+    expect((await login(first.username, previousPassword)).status).toBe(200);
+  });
+
+  test("distinguishes invalid input and missing targets for both operations", async () => {
+    expect((await request(resetPath, "POST", { userIds: [42, " "], newPassword: nextPassword })).status).toBe(400);
+    expect((await request(resetPath, "POST", { userIds: ["unknown"], newPassword: 12345678 })).status).toBe(400);
+    expect((await request(resetPath, "POST", { userIds: ["unknown"], newPassword: "short" })).status).toBe(400);
+    expect((await request(deletePath, "POST", { userIds: [null, ""] })).status).toBe(400);
+    expect((await request(deletePath, "POST", { userIds: "unknown" })).status).toBe(400);
+    expect((await request(resetPath, "POST", { userIds: ["unknown"], newPassword: nextPassword })).status).toBe(404);
+    expect((await request(deletePath, "POST", { userIds: ["unknown"] })).status).toBe(404);
+  });
+
+  test("rejects deleting the signed-in administrator and protects the last administrator", async () => {
+    const admin = (await request("/api/auth/me")).data.user;
+    const member = await registerMember("最后管理员保护旁观者");
+    for (const userIds of [[admin.id], [member.id, admin.id]]) {
+      expect(await request(deletePath, "POST", { userIds })).toEqual({
+        status: 400, data: { error: "不能删除当前登录的管理员账号" },
+      });
+    }
+    const remaining = (await request("/api/admin/users")).data as { id: string; is_admin: number }[];
+    expect(remaining.filter(({ is_admin }) => is_admin).map(({ id }) => id)).toEqual([admin.id]);
+    expect(remaining.some(({ id }) => id === member.id)).toBe(true);
+  });
+
+  test("deletes personal kitchen data, keeps family data and invites, and expires old tokens", async () => {
+    const first = await registerMember("删除成员家庭作者");
+    const second = await registerMember("删除成员第二管理员");
+    const connection = new Database(process.env.KNOWINGRE_DB_PATH!);
+    try {
+      connection.query("UPDATE users SET is_admin = 1 WHERE id = ?").run(second.id);
+      connection.run("INSERT INTO families (id, name, invite_code) VALUES ('delete-family', '保留家庭', 'delete-family-code')");
+      const admin = (await request("/api/auth/me")).data.user;
+      for (const id of [admin.id, first.id, second.id]) {
+        connection.query("INSERT INTO family_members (family_id, user_id) VALUES ('delete-family', ?)").run(id);
+      }
+      connection.query("INSERT INTO invite_codes (id, code, max_uses, created_by) VALUES ('retained-invite', 'ABCD-EFGH', 1, ?)").run(second.id);
+      const rows = [
+        { id: "delete-private-a", owner: first.id, family: null },
+        { id: "delete-private-b", owner: second.id, family: null },
+        { id: "delete-shared", owner: first.id, family: "delete-family" },
+        { id: "delete-untouched", owner: admin.id, family: null },
+      ];
+      for (const { id, owner, family } of rows) {
+        connection.query("INSERT INTO recipes (id, user_id, family_id, name) VALUES (?, ?, ?, ?)").run(id, owner, family, id);
+        connection.query("INSERT INTO inventory (id, user_id, family_id, name) VALUES (?, ?, ?, ?)").run(id, owner, family, id);
+        connection.query("INSERT INTO today_menu (recipe_id, user_id, family_id) VALUES (?, ?, ?)").run(id, owner, family);
+        connection.query(`
+          INSERT INTO cook_history (id, recipe_id, recipe_name, user_id, family_id, cooked_at)
+          VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')
+        `).run(id, id, id, owner, family);
+        connection.query(`
+          INSERT INTO ingredient_unit_conversions (id, owner_type, owner_id, ingredient_key, ingredient_name, from_unit, to_unit, factor)
+          VALUES (?, ?, ?, ?, ?, '个', 'g', 12)
+        `).run(id, family ? "family" : "personal", family ?? owner, id, id);
+      }
+
+      expect(await request(deletePath, "POST", { userIds: [first.id, second.id, second.id, "unknown"] })).toEqual({
+        status: 200, data: { ok: true, deleted: 2 },
+      });
+      for (const table of ["recipes", "inventory", "today_menu", "cook_history"]) {
+        const pk = table === "today_menu" ? "recipe_id" : "id";
+        expect(connection.query(`SELECT user_id, family_id FROM ${table} WHERE ${pk} = 'delete-shared'`).get()).toEqual({
+          user_id: null, family_id: "delete-family",
+        });
+        expect(connection.query(`SELECT 1 FROM ${table} WHERE ${pk} = 'delete-untouched'`).get()).toBeTruthy();
+        expect(connection.query(`SELECT 1 FROM ${table} WHERE ${pk} LIKE 'delete-private-%'`).get()).toBeNull();
+      }
+      for (const table of ["users", "settings", "family_members"]) {
+        const pk = table === "users" ? "id" : "user_id";
+        expect(connection.query(`SELECT 1 FROM ${table} WHERE ${pk} IN (?, ?)`).get(first.id, second.id)).toBeNull();
+      }
+      expect(connection.query("SELECT id FROM ingredient_unit_conversions WHERE id LIKE 'delete-%' ORDER BY id").all()).toEqual([
+        { id: "delete-shared" }, { id: "delete-untouched" },
+      ]);
+      expect(connection.query("SELECT created_by FROM invite_codes WHERE id = 'retained-invite'").get()).toEqual({ created_by: null });
+      for (const endpoint of ["/api/auth/me", "/api/recipes", "/api/admin/users"]) {
+        expect(await request(endpoint, "GET", undefined, first.token)).toEqual({
+          status: 401, data: { error: "登录账号不存在或已失效" },
+        });
+      }
+      expect(await request("/api/admin/users", "GET", undefined, second.token)).toEqual({
+        status: 401, data: { error: "登录账号不存在或已失效" },
+      });
+    } finally {
+      connection.exec(`
+        DELETE FROM invite_codes WHERE id = 'retained-invite';
+        DELETE FROM ingredient_unit_conversions WHERE id LIKE 'delete-%';
+        DELETE FROM cook_history WHERE id LIKE 'delete-%';
+        DELETE FROM today_menu WHERE recipe_id LIKE 'delete-%';
+        DELETE FROM recipes WHERE id LIKE 'delete-%';
+        DELETE FROM inventory WHERE id LIKE 'delete-%';
+      `);
+      connection.query("DELETE FROM family_members WHERE family_id = 'delete-family'").run();
+      connection.query("DELETE FROM families WHERE id = 'delete-family'").run();
+      connection.close();
+    }
+  });
+
+  test("restores private data if deleting an account fails", async () => {
+    const member = await registerMember("批量删除回滚成员");
+    const connection = new Database(process.env.KNOWINGRE_DB_PATH!);
+    try {
+      connection.query("INSERT INTO inventory (id, user_id, name) VALUES ('delete-rollback', ?, '仍在库存')").run(member.id);
+      connection.exec(`
+        CREATE TRIGGER simulate_member_delete_failure BEFORE DELETE ON users
+        WHEN OLD.username = '批量删除回滚成员'
+        BEGIN SELECT RAISE(ABORT, 'test member deletion failure'); END
+      `);
+      expect((await request(deletePath, "POST", { userIds: [member.id] })).status).toBe(500);
+      expect(connection.query("SELECT id FROM inventory WHERE id = 'delete-rollback'").get()).toEqual({ id: "delete-rollback" });
+      expect((await request("/api/auth/me", "GET", undefined, member.token)).status).toBe(200);
+    } finally {
+      connection.exec("DROP TRIGGER IF EXISTS simulate_member_delete_failure");
+      connection.close();
+    }
+  });
 });
 
 describe("database backup", () => {
@@ -633,6 +975,214 @@ describe("cooking history API", () => {
   });
 });
 
+describe("AI model discovery", () => {
+  const path = "/api/ai/models";
+  const savedUrl = "https://models.example.com/v1";
+  const alternateUrl = "https://other.example.com/v2";
+
+  function mockUpstream(
+    status: number,
+    data: unknown,
+    error?: Error,
+    onLookup?: (address: string) => void,
+  ) {
+    return spyOn(https, "get").mockImplementation(((url: string, options: https.RequestOptions, receive: (response: Readable) => void) => {
+      const outgoing = new EventEmitter();
+      const respond = () => receive(Object.assign(Readable.from([JSON.stringify(data)]), { statusCode: status }));
+      queueMicrotask(() => {
+        if (error) outgoing.emit("error", error);
+        else if (onLookup) {
+          options.lookup!(new URL(url).hostname, { all: false }, (lookupError, address) => {
+            if (lookupError) outgoing.emit("error", lookupError);
+            else {
+              onLookup(address as string);
+              respond();
+            }
+          });
+        } else respond();
+      });
+      return outgoing;
+    }) as typeof https.get);
+  }
+
+  function mockLookup(address: string) {
+    return spyOn(dns, "lookup").mockImplementation(((_host: string, _options: unknown, callback: (error: null, addresses: dns.LookupAddress[]) => void) => {
+      callback(null, [{ address, family: 4 }]);
+    }) as typeof dns.lookup);
+  }
+
+  test("requires authentication, rejects insecure URLs and blocks private IP literals", async () => {
+    const upstream = mockUpstream(200, { data: [] });
+    try {
+      expect((await request(path, "POST", {}, "")).status).toBe(401);
+      for (const baseUrl of [
+        "http://public.example.com/v1",
+        "https://localhost./v1",
+        "https://169.254.169.254/v1",
+        "https://10.0.0.1/v1",
+        "https://198.18.0.167/v1",
+        "https://[::ffff:192.168.1.2]/v1",
+      ]) {
+        const result = await request(path, "POST", { baseUrl, apiKey: "draft-key" });
+        expect(result.status).toBe(400);
+        expect(result.data.error).toContain("内网地址");
+      }
+      expect(upstream).not.toHaveBeenCalled();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  test("accepts a DNS Fake-IP for a public hostname without changing the HTTPS URL", async () => {
+    const resolver = mockLookup("198.18.0.167");
+    const addresses: string[] = [];
+    const upstream = mockUpstream(200, { data: [{ id: "deepseek-flash" }] }, undefined, (address) => addresses.push(address));
+    try {
+      const baseUrl = "https://api.deepseek.com/v1";
+      expect(await request(path, "POST", { baseUrl, apiKey: "draft-key" })).toEqual({
+        status: 200, data: { models: ["deepseek-flash"] },
+      });
+      expect(addresses).toEqual(["198.18.0.167"]);
+      expect(upstream.mock.calls[0]?.[0]).toBe(`${baseUrl}/models`);
+      expect(upstream.mock.calls[0]?.[1]).not.toHaveProperty("rejectUnauthorized", false);
+    } finally {
+      upstream.mockRestore();
+      resolver.mockRestore();
+    }
+  });
+
+  test.each(["127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.2"])(
+    "rejects a public hostname resolving to private address %s",
+    async (address) => {
+      const resolver = mockLookup(address);
+      try {
+        const result = await request(path, "POST", { baseUrl: savedUrl, apiKey: "draft-key" });
+        expect(result.status).toBe(400);
+        expect(result.data.error).toContain("内网地址");
+        expect(resolver).toHaveBeenCalled();
+      } finally {
+        resolver.mockRestore();
+      }
+    },
+  );
+
+  test("honors independent HTTP and local address opt-ins", async () => {
+    const previousHttp = process.env.ALLOW_INSECURE_AI_URLS;
+    const previousLocal = process.env.ALLOW_LOCAL_AI_URLS;
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        if (new URL(req.url).pathname !== "/v1/models" ||
+          req.headers.get("Authorization") !== "Bearer local-key") {
+          return new Response(null, { status: 401 });
+        }
+        return Response.json({ data: [{ id: "local-model" }] });
+      },
+    });
+    try {
+      const body = { baseUrl: `${upstream.url.origin}/v1`, apiKey: "local-key" };
+      process.env.ALLOW_INSECURE_AI_URLS = "1";
+      delete process.env.ALLOW_LOCAL_AI_URLS;
+      expect((await request(path, "POST", body)).status).toBe(400);
+      process.env.ALLOW_LOCAL_AI_URLS = "1";
+      delete process.env.ALLOW_INSECURE_AI_URLS;
+      expect((await request(path, "POST", body)).status).toBe(400);
+      process.env.ALLOW_INSECURE_AI_URLS = "1";
+      expect(await request(path, "POST", body)).toEqual({
+        status: 200, data: { models: ["local-model"] },
+      });
+      const httpsUpstream = mockUpstream(200, { data: [] });
+      try {
+        expect((await request(path, "POST", { baseUrl: savedUrl, apiKey: "draft-key" })).status).toBe(200);
+        expect(httpsUpstream.mock.calls[0]?.[1]).toHaveProperty("lookup", undefined);
+      } finally {
+        httpsUpstream.mockRestore();
+      }
+    } finally {
+      upstream.stop(true);
+      if (previousHttp === undefined) delete process.env.ALLOW_INSECURE_AI_URLS;
+      else process.env.ALLOW_INSECURE_AI_URLS = previousHttp;
+      if (previousLocal === undefined) delete process.env.ALLOW_LOCAL_AI_URLS;
+      else process.env.ALLOW_LOCAL_AI_URLS = previousLocal;
+    }
+  });
+
+  test("uses the saved key only for the same normalized full URL", async () => {
+    await request("/api/settings", "PUT", { baseUrl: savedUrl, apiKey: "saved-key", model: "a" });
+    const upstream = mockUpstream(200, { data: [{ id: "z" }, { id: "a" }, { id: " z " }, { id: 2 }] });
+    try {
+      const mismatched = await request(path, "POST", { baseUrl: alternateUrl });
+      expect(mismatched).toEqual({ status: 400, data: { error: "请先填写 API Key 再获取模型列表" } });
+      const differentPath = await request(path, "POST", { baseUrl: "https://models.example.com/v2" });
+      expect(differentPath.status).toBe(400);
+      expect(upstream).not.toHaveBeenCalled();
+      for (const body of [{}, { baseUrl: " https://MODELS.EXAMPLE.COM:443/v1/ " }]) {
+        expect(await request(path, "POST", body)).toEqual({
+          status: 200, data: { models: ["a", "z"] },
+        });
+      }
+      expect(upstream.mock.calls[0]?.[0]).toBe(`${savedUrl}/models`);
+      expect(upstream.mock.calls[0]?.[1]).toMatchObject({
+        headers: { Authorization: "Bearer saved-key" },
+        signal: expect.any(AbortSignal),
+      });
+      expect((await request(path, "POST", { baseUrl: alternateUrl, apiKey: "new-key" })).status).toBe(200);
+      expect(upstream.mock.calls[2]?.[0]).toBe(`${alternateUrl}/models`);
+      expect(upstream.mock.calls[2]?.[1]).toMatchObject({ headers: { Authorization: "Bearer new-key" } });
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  test("saving a new URL with a blank key clears rather than migrates credentials", async () => {
+    await request("/api/settings", "PUT", { baseUrl: savedUrl, apiKey: "old-key" });
+    expect((await request("/api/settings", "PUT", { baseUrl: `${savedUrl}/`, apiKey: " " })).data.has_api_key).toBe(true);
+    expect((await request("/api/settings", "PUT", { baseUrl: alternateUrl })).data.has_api_key).toBe(false);
+    const upstream = mockUpstream(200, { data: [] });
+    try {
+      expect((await request(path, "POST", {})).status).toBe(400);
+      expect(upstream).not.toHaveBeenCalled();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  test("accepts the alternate response shape and falls back from ID to name", async () => {
+    const upstream = mockUpstream(200, {
+      models: [{ name: "beta" }, { id: "alpha", name: "ignored" }, { id: "", name: "beta" }, null],
+    });
+    try {
+      expect(await request(path, "POST", { baseUrl: savedUrl, apiKey: "key" })).toEqual({
+        status: 200, data: { models: ["alpha", "beta"] },
+      });
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  test.each([
+    [401, undefined, 502, "未授权"],
+    [403, undefined, 502, "未授权"],
+    [404, undefined, 502, "没有提供模型列表"],
+    [302, undefined, 502, "未返回可读取的模型列表"],
+    [200, undefined, 502, "未返回可读取的模型列表"],
+    [0, new Error("private upstream details"), 502, "无法连接 AI 服务"],
+    [0, new DOMException("deadline", "TimeoutError"), 504, "获取模型列表超时"],
+  ] as const)("maps upstream status %i and transport errors to a clear message", async (status, error, expected, message) => {
+    const upstream = mockUpstream(status, { error: "private upstream details" }, error);
+    try {
+      const result = await request(path, "POST", { baseUrl: savedUrl, apiKey: "key" });
+      expect(result.status).toBe(expected);
+      expect(result.data.error).toContain(message);
+      expect(result.data.error).not.toContain("private upstream details");
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+});
+
 describe("kitchen assistant API", () => {
   test("requires stronger passwords for new accounts", async () => {
     const weak = await request("/api/auth/register", "POST", { username: "弱密码用户", password: "1234567" }, "");
@@ -679,6 +1229,62 @@ describe("kitchen assistant API", () => {
       expect(systemContext).toContain('"inventory": null');
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("includes scoped menu names, recipe ratings, and short history notes", async () => {
+    const user = await request("/api/auth/register", "POST", {
+      username: "厨房灵感上下文用户", password: "test1234",
+    }, "", "192.0.2.240");
+    expect(user.status).toBe(200);
+    const contextToken = user.data.token;
+    const family = await request("/api/family/create", "POST", { name: "灵感测试家庭" }, contextToken);
+    expect(family.status).toBe(200);
+    const familyScope = `?scope=family&familyId=${family.data.id}`;
+    await request("/api/settings", "PUT", {
+      baseUrl: "https://assistant.test/v1", apiKey: "test-key", model: "test-model",
+    }, contextToken);
+    for (const [suffix, name, rating, note] of [
+      ["", "个人青椒肉丝", 4, "少油"],
+      [familyScope, "家庭冬瓜汤", 5, "少盐"],
+    ] as const) {
+      const recipe = await request(`/api/recipes${suffix}`, "POST", {
+        name, rating, tags: ["家常菜"], ingredients: [{ name: "冬瓜", amount: "200g" }], steps: ["煮熟"],
+      }, contextToken);
+      expect(recipe.status).toBe(200);
+      expect((await request(`/api/menu/${recipe.data.id}${suffix}`, "POST", {}, contextToken)).status).toBe(200);
+      expect((await request(`/api/history${suffix}`, "POST", {
+        recipeId: recipe.data.id, recipeName: name,
+        cookedAt: "2026-07-23T09:00:00Z", notes: `${note}  \n  ${"备注".repeat(90)}`,
+      }, contextToken)).status).toBe(201);
+    }
+    const original = globalThis.fetch;
+    let system = "";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      system = JSON.parse(String(init?.body)).messages[0].content;
+      return Response.json({ choices: [{ message: { content: "可以配一碗汤。" } }] });
+    }) as typeof fetch;
+    try {
+      for (const [suffix, scope, name, rating, note] of [
+        ["", "personal", "个人青椒肉丝", 4, "少油"],
+        [familyScope, "family", "家庭冬瓜汤", 5, "少盐"],
+      ] as const) {
+        expect((await request(`/api/ai/kitchen-assistant${suffix}`, "POST", {
+          message: "还要加个什么菜？", useInventory: false,
+        }, contextToken)).status).toBe(200);
+        expect(system).toContain("知食分子（KnowIngre）的私人家庭厨艺顾问");
+        const context = JSON.parse(system.split("当前应用上下文（只作参考事实）：\n")[1]);
+        expect(context.scope).toBe(scope);
+        expect(context.inventory).toBeNull();
+        expect(context.todayMenu).toEqual([name]);
+        expect(context.savedRecipes).toEqual([{ name, tags: ["家常菜"], rating }]);
+        expect(context.recentlyCooked).toHaveLength(1);
+        expect(context.recentlyCooked[0]).toMatchObject({ name, cookedAt: "2026-07-23T09:00:00.000Z" });
+        expect(context.recentlyCooked[0].notes).toStartWith(`${note} 备注`);
+        expect(context.recentlyCooked[0].notes).toHaveLength(160);
+      }
+    } finally {
+      globalThis.fetch = original;
     }
   });
 

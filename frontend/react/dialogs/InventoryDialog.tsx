@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { errorMessage, useFeedback } from "../feedback";
 import { categories, isPantry } from "../utils";
+import {
+  categoryUnitPresets,
+  inferIngredientDefaults,
+} from "../ingredient-defaults";
+import { Select } from "../components/Select";
 import { Modal } from "../components/Modal";
 import { ErrorNotice } from "../components/Controls";
 export default function InventoryDialog({
@@ -15,18 +20,32 @@ export default function InventoryDialog({
   const { actions } = useKitchen();
   const { notify, confirm } = useFeedback();
   const item = data.inventory.find((item) => item.id === id);
-  const [form, setForm] = useState(() => ({
+  const [storedForm, setForm] = useState(() => ({
     name: item?.name || name || "",
     amount: item?.amount || "",
     unit: item?.unit || "",
     category: item?.category || "蔬菜",
   }));
+  const [manualDefaults, setManualDefaults] = useState(!!id);
+  const inference = manualDefaults
+    ? null
+    : inferIngredientDefaults(storedForm.name);
+  const form = inference ? { ...storedForm, ...inference } : storedForm;
+  const categoryOptions = [...new Set([...categories, form.category])].map(
+    (value) => ({ value, label: value }),
+  );
+  const presets = categoryUnitPresets(form.category);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   function update(key: keyof typeof form, value: string) {
-    setForm((previous) => ({ ...previous, [key]: value }));
+    if (key === "unit" || key === "category") {
+      setManualDefaults(true);
+      setForm({ ...form, [key]: value });
+    } else {
+      setForm((previous) => ({ ...previous, [key]: value }));
+    }
     setDirty(true);
   }
   useEffect(() => {
@@ -121,15 +140,19 @@ export default function InventoryDialog({
           </div>
           <div className="form-group">
             <label htmlFor="inventory-category">分类</label>
-            <select
+            <Select
               id="inventory-category"
+              label="分类"
               value={form.category}
-              onChange={(event) => update("category", event.target.value)}
-            >
-              {categories.map((category) => (
-                <option key={category}>{category}</option>
-              ))}
-            </select>
+              options={categoryOptions}
+              onChange={(value) => update("category", value)}
+              disabled={busy}
+            />
+            {inference ? (
+              <p className="inventory-defaults-hint" role="status">
+                已按食材自动匹配分类与单位
+              </p>
+            ) : null}
           </div>
           <div className="form-row">
             <div className="form-group">
@@ -149,28 +172,41 @@ export default function InventoryDialog({
               <label htmlFor="inventory-unit">单位</label>
               <input
                 id="inventory-unit"
-                list="unit-suggestions"
                 value={form.unit}
                 placeholder="g、个、袋…"
                 onChange={(event) => update("unit", event.target.value)}
               />
-              <datalist id="unit-suggestions">
-                {[
-                  "g",
-                  "kg",
-                  "个",
-                  "颗",
-                  "把",
-                  "袋",
-                  "盒",
-                  "ml",
-                  "L",
-                  "斤",
-                  "瓶",
-                ].map((unit) => (
-                  <option key={unit} value={unit} />
+              <div
+                className="inventory-unit-presets"
+                role="group"
+                aria-label="常用单位"
+              >
+                {presets.map((unit) => (
+                  <button
+                    className="inv-chip"
+                    type="button"
+                    key={unit}
+                    aria-pressed={form.unit === unit}
+                    onClick={() => update("unit", unit)}
+                  >
+                    {unit}
+                  </button>
                 ))}
-              </datalist>
+                {isPantry(form.category) ? (
+                  <button
+                    className="inv-chip"
+                    type="button"
+                    aria-pressed={form.amount === "常备" && !form.unit}
+                    onClick={() => {
+                      setManualDefaults(true);
+                      setForm({ ...form, amount: "常备", unit: "" });
+                      setDirty(true);
+                    }}
+                  >
+                    常备
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         </fieldset>

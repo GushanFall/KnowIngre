@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { preloadInventoryDialog, preloadRecipeDialog } from "../dialog-loaders";
+import { normalizeIngredientKey } from "../../../unit-conversion";
+import { useId, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback } from "../feedback";
 import {
@@ -9,11 +11,15 @@ import {
   missingIngredients,
 } from "../utils";
 import { AsyncButton, EmptyState, PageHeader } from "../components/Controls";
+import { DishMark } from "../components/DishMark";
+import { matchDishStyle } from "../dish-icon";
 import { Icon } from "../components/Icon";
 export default function Inventory() {
   const data = useData();
   const { actions } = useKitchen();
   const { confirm } = useFeedback();
+  const [expanded, setExpanded] = useState(false);
+  const recommendationsId = useId();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [showSeasonings, setShowSeasonings] = useState(
@@ -53,17 +59,25 @@ export default function Inventory() {
     ]),
   );
   const matches = data.recipes
-    .map((recipe) => ({
-      recipe,
-      missing: missingIngredients(recipe, data.inventory).filter(
-        (item) => !isSeasoning(item.name),
-      ),
-      seasonings: missingIngredients(recipe, data.inventory).filter((item) =>
-        isSeasoning(item.name),
-      ),
-    }))
-    .filter((item) => item.missing.length <= 2)
-    .sort((a, b) => a.missing.length - b.missing.length);
+    .map((recipe) => {
+      const missing = [
+        ...new Map(
+          missingIngredients(recipe, data.inventory).map((item) => [
+            normalizeIngredientKey(item.name),
+            item,
+          ]),
+        ).values(),
+      ];
+      return {
+        recipe,
+        count: missing.length,
+        missing: missing.filter((item) => !isSeasoning(item.name)),
+        seasonings: missing.filter((item) => isSeasoning(item.name)),
+      };
+    })
+    .filter(({ count }) => count <= 2)
+    .sort((a, b) => a.count - b.count);
+  const visibleMatches = expanded ? matches : matches.slice(0, 4);
   return (
     <section id="panel-inventory">
       <PageHeader
@@ -72,6 +86,8 @@ export default function Inventory() {
       >
         <button
           className="btn btn-primary"
+          onPointerEnter={preloadInventoryDialog}
+          onFocus={preloadInventoryDialog}
           onClick={() => actions.open({ kind: "inventory" })}
         >
           + 添加食材
@@ -165,6 +181,11 @@ export default function Inventory() {
               {low.map((item) => (
                 <button
                   key={item.id}
+                  type="button"
+                  className="inv-chip low-stock-banner__item"
+                  title={item.name}
+                  onPointerEnter={preloadInventoryDialog}
+                  onFocus={preloadInventoryDialog}
                   onClick={() =>
                     actions.open({ kind: "inventory", id: item.id })
                   }
@@ -185,58 +206,76 @@ export default function Inventory() {
             </div>
           ) : null}
           <div className="inventory-list">
-            {filtered.map((item) => (
-              <article
-                className={`inv-item${isLowStock(item) ? " inv-item--low" : ""}`}
-                key={item.id}
-              >
-                <div className="inv-meta">
-                  <span className="inv-category">
-                    {item.category || "其他"}
-                    {isLowStock(item) ? (
-                      <span className="low-badge">低</span>
-                    ) : null}
-                  </span>
-                  <div className="inv-actions">
-                    <button
-                      className="inv-edit-btn"
-                      aria-label={`编辑${item.name}`}
-                      onClick={() =>
-                        actions.open({ kind: "inventory", id: item.id })
+            {filtered.map((item) => {
+              const lowStock = isLowStock(item);
+              const amount = item.unit
+                ? `${item.amount} ${item.unit}`
+                : item.amount;
+              return (
+                <article
+                  className={`inv-item${lowStock ? " inv-item--low" : ""}`}
+                  key={item.id}
+                >
+                  <div className="inv-meta">
+                    <div className="inv-name-row">
+                      <span className="inv-name" title={item.name}>
+                        {item.name}
+                      </span>
+                      {lowStock ? (
+                        <span className="low-badge">低库存</span>
+                      ) : null}
+                    </div>
+                    <div className="inv-actions">
+                      <button
+                        className="inv-edit-btn"
+                        aria-label={`编辑${item.name}`}
+                        onPointerEnter={preloadInventoryDialog}
+                        onFocus={preloadInventoryDialog}
+                        onClick={() =>
+                          actions.open({ kind: "inventory", id: item.id })
+                        }
+                      >
+                        <Icon name="edit" />
+                      </button>
+                      <AsyncButton
+                        className="inv-del-btn"
+                        pendingContent={<Icon name="clock" />}
+                        aria-label={`删除${item.name}`}
+                        onClick={async () => {
+                          if (
+                            await confirm({
+                              title: "删除食材",
+                              message: `要把「${item.name}」从库存里移掉吗？`,
+                              confirmText: "删除",
+                            })
+                          )
+                            await actions.write(
+                              `/api/inventory/${item.id}`,
+                              "DELETE",
+                            );
+                        }}
+                      >
+                        <Icon name="trash" />
+                      </AsyncButton>
+                    </div>
+                  </div>
+                  <div className="inv-info">
+                    <span className="inv-amount" title={amount}>
+                      {amount}
+                    </span>
+                    <span
+                      className="inv-category"
+                      title={item.category || "其他"}
+                      data-category={
+                        isPantry(item.category) ? "调料" : item.category
                       }
                     >
-                      编辑
-                    </button>
-                    <AsyncButton
-                      className="inv-del-btn"
-                      aria-label={`删除${item.name}`}
-                      onClick={async () => {
-                        if (
-                          await confirm({
-                            title: "删除食材",
-                            message: `要把「${item.name}」从库存里移掉吗？`,
-                            confirmText: "删除",
-                          })
-                        )
-                          await actions.write(
-                            `/api/inventory/${item.id}`,
-                            "DELETE",
-                          );
-                      }}
-                    >
-                      删除
-                    </AsyncButton>
+                      {item.category || "其他"}
+                    </span>
                   </div>
-                </div>
-                <div className="inv-info">
-                  <span className="inv-name">{item.name}</span>
-                  <span className="inv-amount">
-                    {item.amount}
-                    {item.unit ? ` ${item.unit}` : ""}
-                  </span>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
           {!filtered.length ? (
             <EmptyState
@@ -252,17 +291,21 @@ export default function Inventory() {
           <div className="section-head">
             <h3>现在就能做</h3>
           </div>
-          <div className="matchable-recipes">
-            {matches.map(({ recipe, missing, seasonings }) => {
+          <div className="matchable-recipes" id={recommendationsId}>
+            {visibleMatches.map(({ recipe, count, missing, seasonings }) => {
               const inMenu = data.todayMenu.includes(recipe.id);
+              const { kind, tone } = matchDishStyle(recipe);
               return (
                 <article
-                  className={`match-card${missing.length ? " partial" : ""}`}
+                  className={`match-card${count ? " partial" : ""}`}
                   key={recipe.id}
                 >
                   <div className="match-header">
+                    <DishMark kind={kind} tone={tone} />
                     <button
                       className="match-name plain-button"
+                      onPointerEnter={preloadRecipeDialog}
+                      onFocus={preloadRecipeDialog}
                       onClick={() =>
                         actions.open({ kind: "recipe", id: recipe.id })
                       }
@@ -270,11 +313,9 @@ export default function Inventory() {
                       {recipe.name}
                     </button>
                     <span
-                      className={`match-badge ${missing.length ? "partial" : "ready"}`}
+                      className={`match-badge ${count ? "partial" : "ready"}`}
                     >
-                      {missing.length
-                        ? `只差 ${missing.length} 样`
-                        : "材料齐了"}
+                      {count ? `只差 ${count} 样` : "材料齐了"}
                     </span>
                   </div>
                   {missing.length ? (
@@ -303,6 +344,17 @@ export default function Inventory() {
               );
             })}
           </div>
+          {matches.length > 4 ? (
+            <button
+              type="button"
+              className="btn btn-ghost inventory-more-recipes"
+              aria-expanded={expanded}
+              aria-controls={recommendationsId}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? "收起" : `展开其余 ${matches.length - 4} 道`}
+            </button>
+          ) : null}
           {!matches.length ? (
             <EmptyState
               title={

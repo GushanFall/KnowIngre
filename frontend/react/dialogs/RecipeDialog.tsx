@@ -42,7 +42,6 @@ export default function RecipeDialog({ id }: { id?: string }) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [dish, setDish] = useState("");
   const [instruction, setInstruction] = useState("");
   const [progress, setProgress] = useState(0);
   const aiAbort = useRef<AbortController | null>(null);
@@ -143,12 +142,21 @@ export default function RecipeDialog({ id }: { id?: string }) {
   }
   async function generate(kind: "generate" | "modify") {
     await run(async () => {
-      if (kind === "generate" && !dish.trim())
+      if (kind === "generate" && !draft.name.trim())
         throw new Error("请输入想做的菜名");
       if (kind === "modify" && !instruction.trim())
         throw new Error("请输入修改要求");
+      const hasRecipeContent =
+        tagText.trim() ||
+        draft.notes.trim() ||
+        draft.rating ||
+        draft.ingredients.some(
+          (item) => item.name.trim() || item.amount.trim(),
+        ) ||
+        draft.steps.some((step) => step.trim());
       if (
         dirty &&
+        (kind === "modify" || hasRecipeContent) &&
         !(await confirm({
           title: "让 AI 帮改这份菜谱？",
           message: "生成后会覆盖表单里的当前内容，保存前你还可以逐项微调。",
@@ -161,7 +169,7 @@ export default function RecipeDialog({ id }: { id?: string }) {
       const content = await actions.stream(
         `/api/ai/${kind === "generate" ? "generate-recipe" : "modify-recipe"}`,
         kind === "generate"
-          ? { dishName: dish.trim() }
+          ? { dishName: draft.name.trim() }
           : {
               recipe: {
                 ...draft,
@@ -268,6 +276,12 @@ export default function RecipeDialog({ id }: { id?: string }) {
                 <Icon name="clock" />
                 {relativeDate(recipe.cookedDates.at(-1))}
               </span>
+              {recipe.source === "ai" ? (
+                <span className="viewer-source">
+                  <Icon name="sparkle" />
+                  AI 起草
+                </span>
+              ) : null}
             </div>
           </div>
           <section className="viewer-section">
@@ -323,36 +337,40 @@ export default function RecipeDialog({ id }: { id?: string }) {
       ) : (
         <>
           <div className="ai-panel">
-            <label htmlFor="recipe-ai-input" className="ai-panel__label">
-              {id ? "AI 微调" : "AI 生成"}
-            </label>
-            <input
-              id="recipe-ai-input"
-              className="search-input ai-panel__input"
-              disabled={busy}
-              value={id ? instruction : dish}
-              placeholder={
-                id
-                  ? "说说怎么改，如：换成牛肉、少油微辣"
-                  : "输入菜名，如：番茄牛腩"
-              }
-              maxLength={id ? 1000 : 100}
-              onChange={(event) =>
-                id
-                  ? setInstruction(event.target.value)
-                  : setDish(event.target.value)
-              }
-            />
+            <div className="ai-panel__copy">
+              {id ? (
+                <label htmlFor="recipe-ai-input" className="ai-panel__label">
+                  <Icon name="sparkle" /> AI 微调
+                </label>
+              ) : (
+                <span className="ai-panel__label">
+                  <Icon name="sparkle" /> AI 帮起草
+                </span>
+              )}
+              {!id ? <p>根据下方菜名，先写一份食材和步骤。</p> : null}
+            </div>
+            {id ? (
+              <input
+                id="recipe-ai-input"
+                className="search-input ai-panel__input"
+                disabled={busy}
+                value={instruction}
+                placeholder="例如：换成牛肉、少油微辣"
+                maxLength={1000}
+                onChange={(event) => setInstruction(event.target.value)}
+              />
+            ) : null}
             <button
-              className="btn"
-              disabled={busy}
+              className="btn ai-panel__action"
+              type="button"
+              disabled={busy || !(id ? instruction.trim() : draft.name.trim())}
               onClick={() => void generate(id ? "modify" : "generate")}
             >
               {busy && progress
                 ? `已接收 ${progress} 字`
                 : id
-                  ? "AI 帮改"
-                  : "AI 生成"}
+                  ? "应用修改"
+                  : "起草菜谱"}
             </button>
           </div>
           <form
@@ -568,26 +586,6 @@ export default function RecipeDialog({ id }: { id?: string }) {
                   value={draft.notes}
                   onChange={(event) => update({ notes: event.target.value })}
                 />
-              </div>
-              <div className="form-group">
-                <label htmlFor="recipe-source">来源</label>
-                <select
-                  id="recipe-source"
-                  value={draft.source}
-                  onChange={(event) => update({ source: event.target.value })}
-                >
-                  {[...new Set(["manual", "ai", draft.source])].map(
-                    (source) => (
-                      <option value={source} key={source}>
-                        {source === "manual"
-                          ? "手动录入"
-                          : source === "ai"
-                            ? "AI 生成"
-                            : source}
-                      </option>
-                    ),
-                  )}
-                </select>
               </div>
             </fieldset>
           </form>

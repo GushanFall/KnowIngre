@@ -1,3 +1,4 @@
+import { SlidingIndicator } from "./components/SlidingIndicator";
 import { BrandMark } from "./components/BrandMark";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,18 +7,32 @@ import type { User } from "./types";
 import "./base.css";
 import "./login.css";
 function Login() {
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [enabled, setEnabled] = useState(false);
+  const [inviteCode, setInviteCode] = useState(
+    () => new URLSearchParams(location.search).get("invite")?.trim() ?? "",
+  );
+  const [tab, setTab] = useState<"login" | "register">(() =>
+    new URLSearchParams(location.search).has("invite") ? "register" : "login",
+  );
+  const [registration, setRegistration] = useState<{
+    enabled: boolean;
+    requiresInviteCode: boolean;
+  } | null>(null);
+  const enabled = registration?.enabled === true;
+  const mode = enabled ? tab : "login";
+  const needsInvite = mode === "register" && registration?.requiresInviteCode;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void api<{ enabled: boolean }>("/api/auth/registration-status", {
-      signal: controller.signal,
-    })
-      .then((result) => setEnabled(result.enabled))
+    void api<NonNullable<typeof registration>>(
+      "/api/auth/registration-status",
+      {
+        signal: controller.signal,
+      },
+    )
+      .then(setRegistration)
       .catch(() => {});
     if (getToken())
       void api("/api/auth/me", { signal: controller.signal })
@@ -32,7 +47,14 @@ function Login() {
     try {
       const result = await api<{ token: string; user: User }>(
         `/api/auth/${mode}`,
-        { method: "POST", body: { username: username.trim(), password } },
+        {
+          method: "POST",
+          body: {
+            username: username.trim(),
+            password,
+            ...(mode === "register" ? { inviteCode: inviteCode.trim() } : {}),
+          },
+        },
       );
       localStorage.setItem(TOKEN_KEY, result.token);
       localStorage.setItem(USER_KEY, JSON.stringify(result.user));
@@ -53,17 +75,21 @@ function Login() {
           </h1>
           <p>吃，是一门学问</p>
         </div>
-        <div className="login-tabs">
-          {(["login", "register"] as const)
-            .filter((value) => value === "login" || enabled)
-            .map((value) => (
+        {enabled ? (
+          <div
+            className="login-tabs sliding-control"
+            role="group"
+            aria-label="登录方式"
+          >
+            <SlidingIndicator activeKey={mode} />
+            {(["login", "register"] as const).map((value) => (
               <button
                 key={value}
                 className={`login-tab${mode === value ? " active" : ""}`}
                 disabled={busy}
                 aria-pressed={mode === value}
                 onClick={() => {
-                  setMode(value);
+                  setTab(value);
                   setError("");
                   setPassword("");
                 }}
@@ -71,7 +97,8 @@ function Login() {
                 {value === "login" ? "登录" : "注册"}
               </button>
             ))}
-        </div>
+          </div>
+        ) : null}
         {error ? (
           <p className="login-error" role="alert">
             {error}
@@ -114,6 +141,22 @@ function Login() {
                 onChange={(event) => setPassword(event.target.value)}
               />
             </div>
+            {needsInvite ? (
+              <div className="login-field">
+                <label htmlFor="login-invite">邀请码</label>
+                <input
+                  id="login-invite"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="输入管理员分享的邀请码"
+                  required
+                  value={inviteCode}
+                  onChange={(event) => setInviteCode(event.target.value)}
+                  onBlur={() => setInviteCode((code) => code.trim())}
+                />
+              </div>
+            ) : null}
             <button className="btn btn-primary btn-full" type="submit">
               {busy
                 ? mode === "login"
@@ -125,7 +168,13 @@ function Login() {
             </button>
           </fieldset>
         </form>
-        <p className="login-footer">私人厨房空间，仅向受邀成员开放</p>
+        <p className="login-footer">
+          {enabled
+            ? registration.requiresInviteCode
+              ? "私人厨房空间，凭邀请码注册加入"
+              : "首次使用可直接注册管理员账号"
+            : "私人厨房空间"}
+        </p>
       </section>
     </main>
   );

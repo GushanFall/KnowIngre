@@ -37,6 +37,12 @@ const marks: Record<DishStyle["kind"], ReactNode> = {
       <circle cx="10.5" cy="17.5" r=".65" fill="currentColor" stroke="none" />
     </>
   ),
+  rice: (
+    <>
+      <path d="M6 19h24a12 12 0 0 1-24 0Zm8 11h8M8 19c0-3 2-5 5-5 1-3 3-4 5-4 3 0 5 2 6 4 3 0 5 2 5 5" />
+      <path d="m17 9 13-4m-11 5 12-2M14 16l1-.5m4 .5 1 .5" />
+    </>
+  ),
   bake: (
     <>
       <path d="M7 23h22l-2 5H9zM10 23v-6a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v6M10 18c2 2 4 2 5 0 2 2 4 2 6 0 1 2 3 2 5 0M18 13v-3" />

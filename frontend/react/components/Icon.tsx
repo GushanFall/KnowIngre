@@ -47,6 +47,22 @@ const icons = {
       <path d="M4 20 15 9" />
     </svg>
   ),
+  calendar: (
+    <svg width="16" height="16" viewBox="0 0 24 24">
+      <rect x="4" y="6" width="16" height="14" rx="2" />
+      <path d="M8 4v4m8-4v4M4 11h16m-11 4h2m3 0h2" />
+    </svg>
+  ),
+  chevronLeft: (
+    <svg width="14" height="14" viewBox="0 0 24 24">
+      <path d="m15 6-6 6 6 6" />
+    </svg>
+  ),
+  chevronRight: (
+    <svg width="14" height="14" viewBox="0 0 24 24">
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  ),
   clock: (
     <svg width="14" height="14" viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9" />

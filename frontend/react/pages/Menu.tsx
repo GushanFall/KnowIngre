@@ -1,3 +1,4 @@
+import { preloadInventoryDialog, preloadRecipeDialog } from "../dialog-loaders";
 import { useEffect, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback, errorMessage } from "../feedback";
@@ -7,6 +8,7 @@ import { relativeDate } from "../utils";
 import {
   shoppingItems,
   shoppingText,
+  summarizeAmounts,
   groupShoppingItems,
   type ShoppingItem,
 } from "../shopping";
@@ -52,6 +54,7 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
     .filter((recipe) => recipe !== undefined);
   const key = JSON.stringify([
     recipes,
+    data.todayMenu,
     data.inventory,
     data.unitConversions,
     state.scope,
@@ -110,15 +113,6 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
         <div className="page-actions">
           {recipes.length ? (
             <>
-              <button
-                className="btn btn-primary"
-                onClick={() =>
-                  actions.open({ kind: "cook", selection: { kind: "menu" } })
-                }
-              >
-                <Icon name="check" />
-                全部做完 ({recipes.length})
-              </button>
               <AsyncButton
                 className="btn meal-clear"
                 onClick={async () => {
@@ -135,6 +129,24 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
               >
                 清空菜单
               </AsyncButton>
+              <button
+                className="btn btn-primary"
+                onClick={() =>
+                  actions.open({
+                    kind: "cook",
+                    selection: {
+                      kind: "menu",
+                      initialPlan:
+                        !state.loading && !state.error && !state.scopeInvalid
+                          ? (current?.plan ?? undefined)
+                          : undefined,
+                    },
+                  })
+                }
+              >
+                <Icon name="check" />
+                全部做完
+              </button>
             </>
           ) : null}
         </div>
@@ -159,6 +171,12 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
                 <div className="meal-empty-actions">
                   <button
                     className="btn btn-primary"
+                    onPointerEnter={
+                      data.recipes.length ? undefined : preloadRecipeDialog
+                    }
+                    onFocus={
+                      data.recipes.length ? undefined : preloadRecipeDialog
+                    }
                     onClick={() =>
                       data.recipes.length
                         ? navigate("recipes")
@@ -286,6 +304,8 @@ function MealPlate({ recipe }: { recipe: Recipe }) {
           <button
             type="button"
             className="dish-title"
+            onPointerEnter={preloadRecipeDialog}
+            onFocus={preloadRecipeDialog}
             onClick={() => actions.open({ kind: "recipe", id: recipe.id })}
           >
             {recipe.name}
@@ -343,9 +363,11 @@ function PrepGroup({
         <span>{label}</span>
         <span className="prep-disclosure" aria-hidden="true" />
       </summary>
-      {items.map((item) => (
-        <PrepItem key={item.name} item={item} />
-      ))}
+      <div className="prep-group-body">
+        {items.map((item) => (
+          <PrepItem key={item.name} item={item} />
+        ))}
+      </div>
     </details>
   );
 }
@@ -363,6 +385,7 @@ function PrepItem({ item }: { item: ShoppingItem }) {
   const shortage = status === "short" ? readiness.shortage : undefined;
   const unit = shortage?.unit ? ` ${shortage.unit}` : "";
   const showDetail = status === "review" || status === "checking";
+  const amount = summarizeAmounts(item.amounts);
   return (
     <div className={`prep-item prep-item--${status}`}>
       <div className="prep-item-heading">
@@ -377,7 +400,9 @@ function PrepItem({ item }: { item: ShoppingItem }) {
               {unit}
             </span>
           ) : (
-            <span className="prep-item-amount">{item.amounts.join(" + ")}</span>
+            <span className="prep-item-amount" title={amount}>
+              {amount}
+            </span>
           )}
         </div>
         <div className="prep-item-actions">
@@ -388,6 +413,8 @@ function PrepItem({ item }: { item: ShoppingItem }) {
             <button
               className="prep-inline-action"
               aria-label={`+ 入库：${item.name}`}
+              onPointerEnter={preloadInventoryDialog}
+              onFocus={preloadInventoryDialog}
               onClick={() =>
                 actions.open({ kind: "inventory", name: item.name })
               }
@@ -398,6 +425,8 @@ function PrepItem({ item }: { item: ShoppingItem }) {
             <button
               className="prep-inline-action"
               aria-label={`更新库存：${item.name}`}
+              onPointerEnter={preloadInventoryDialog}
+              onFocus={preloadInventoryDialog}
               onClick={() =>
                 actions.open({ kind: "inventory", id: readiness.inventoryId })
               }
@@ -411,11 +440,13 @@ function PrepItem({ item }: { item: ShoppingItem }) {
         {sources.size > 1 ? (
           <details className="prep-sources">
             <summary>用于 {sources.size} 道菜</summary>
-            {Array.from(sources, ([name, amounts]) => (
-              <p key={name}>
-                {name}：{amounts.join(" + ")}
-              </p>
-            ))}
+            <div className="prep-source-lines">
+              {Array.from(sources, ([name, amounts]) => (
+                <p key={name}>
+                  {name}：{amounts.join(" + ")}
+                </p>
+              ))}
+            </div>
           </details>
         ) : (
           <p className="prep-source-name">用于 {item.recipes[0]}</p>

@@ -1,3 +1,4 @@
+import { AiModelsAddressError, getAiModels, isPrivateAiHost } from "./backend/ai-models";
 import { db, JWT_SECRET } from "./backend/database";
 import { databaseBackup } from "./backend/backup";
 import { AI_GEN_PROMPT, AI_MODIFY_PROMPT, KITCHEN_ASSISTANT_PROMPT } from "./backend/ai-prompts";
@@ -6,7 +7,7 @@ import { corsHeaders, json, ensureArray } from "./backend/http";
 import { serveStatic } from "./backend/static";
 import { normalizeRecipeIngredients } from "./backend/cooking";
 import { cookRecipes, CookingError } from "./backend/cook-actions";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
   formatQuantity,
   normalizeAmountForStorage,
@@ -17,7 +18,6 @@ import {
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
 const TOKEN_EXPIRY = 7 * 24 * 60 * 60 * 1000; // 7 days
-const OPEN_REGISTRATION = process.env.OPEN_REGISTRATION === "1";
 
 // ===== Auth and AI Rate Limits (per-process, in-memory) =====
 const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -59,19 +59,6 @@ function normalizeRecordId(value: unknown): string {
   return SAFE_RECORD_ID.test(candidate) ? candidate : randomUUID();
 }
 
-function isPrivateHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
-  const isIpv6 = host.includes(":");
-  if (isIpv6 && (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") || host.startsWith("::ffff:127."))) return true;
-  const octets = host.split(".").map(Number);
-  if (octets.length !== 4 || octets.some(o => !Number.isInteger(o) || o < 0 || o > 255)) return false;
-  const [a, b] = octets;
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19)) || a >= 224;
-}
-
 function normalizeAiBaseUrl(value: unknown): string | null {
   const raw = String(value || "https://api.deepseek.com/v1").trim();
   try {
@@ -79,7 +66,7 @@ function normalizeAiBaseUrl(value: unknown): string | null {
     const allowHttp = process.env.ALLOW_INSECURE_AI_URLS === "1";
     const allowLocal = process.env.ALLOW_LOCAL_AI_URLS === "1";
     if (parsed.protocol !== "https:" && !(allowHttp && parsed.protocol === "http:")) return null;
-    if (parsed.username || parsed.password || parsed.search || parsed.hash || (!allowLocal && isPrivateHostname(parsed.hostname))) return null;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash || (!allowLocal && isPrivateAiHost(parsed.hostname))) return null;
     return parsed.toString().replace(/\/+$/, "");
   } catch {
     return null;
@@ -136,6 +123,118 @@ function getConversionOwner(scope: { ownerId: string; familyId: string | null })
   return { type: scope.familyId ? "family" : "personal", id: scope.ownerId };
 }
 
+const INVITE_CHARACTERS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+function formatInviteCode(code: string): string {
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+function generateInviteCode(): string {
+  const limit = 256 - (256 % INVITE_CHARACTERS.length);
+  let code = "";
+  while (code.length < 8) {
+    for (const byte of randomBytes(8 - code.length)) {
+      if (byte < limit) code += INVITE_CHARACTERS[byte % INVITE_CHARACTERS.length];
+    }
+  }
+  return formatInviteCode(code);
+}
+
+function countUsers(): number {
+  return db.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM users").get()!.count;
+}
+
+function requiresRegistrationInvite(userCount: number): boolean {
+  return userCount > 0 && process.env.OPEN_REGISTRATION !== "1";
+}
+
+function usernameExists(username: string): boolean {
+  return !!db.query("SELECT 1 FROM users WHERE username = ?").get(username);
+}
+
+const inviteListFields = `
+  SELECT i.id, i.code, i.max_uses, i.used_count, i.max_uses - i.used_count AS remaining,
+    i.created_at, i.last_used_at, u.username AS creator_name
+  FROM invite_codes i LEFT JOIN users u ON u.id = i.created_by`;
+const inviteRequired = { error: "请输入管理员分享的邀请码", status: 400 } as const;
+const inviteUnavailable = { error: "邀请码无效或已用完", status: 403 } as const;
+const usernameTaken = { error: "用户名已被占用", status: 409 } as const;
+
+const registerUser = db.transaction((id: string, username: string, hash: string, code: string) => {
+  const userCount = countUsers();
+  if (usernameExists(username)) return usernameTaken;
+  if (requiresRegistrationInvite(userCount)) {
+    if (!code) return inviteRequired;
+    const result = db.query(`
+      UPDATE invite_codes SET used_count = used_count + 1, last_used_at = datetime('now')
+      WHERE code = ? AND used_count < max_uses
+    `).run(code);
+    if (!result.changes) return inviteUnavailable;
+  }
+  const isAdmin = userCount === 0;
+  db.query("INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, ?, ?)").run(id, username, hash, Number(isAdmin));
+  db.query("INSERT INTO settings (user_id) VALUES (?)").run(id);
+  return { isAdmin };
+});
+
+const accountUnavailable = { error: "登录账号不存在或已失效", status: 401 } as const;
+const adminRequired = { error: "仅管理员可以执行此操作", status: 403 } as const;
+const membersNotFound = { error: "未找到所选成员", status: 404 } as const;
+const memberIdsSql = "SELECT value FROM json_each(?)";
+
+function getAccount(userId: string) {
+  return db.query<{ id: string; username: string; is_admin: number }, [string]>(
+    "SELECT id, username, is_admin FROM users WHERE id = ?",
+  ).get(userId);
+}
+
+function cleanMemberIds(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim()).filter(Boolean))];
+}
+
+const resetMemberPasswords = db.transaction((actorId: string, idsJson: string, hash: string) => {
+  // Hashing yields, so the actor may have been removed or demoted meanwhile.
+  const actor = getAccount(actorId);
+  if (!actor) return accountUnavailable;
+  if (actor.is_admin !== 1) return adminRequired;
+  const updated = db.query(
+    `UPDATE users SET password_hash = ? WHERE id IN (${memberIdsSql}) RETURNING id`,
+  ).all(hash, idsJson);
+  return updated.length ? { ok: true, count: updated.length } : membersNotFound;
+});
+
+const deleteMembers = db.transaction((actorId: string, ids: string[]) => {
+  const actor = getAccount(actorId);
+  if (!actor) return accountUnavailable;
+  if (actor.is_admin !== 1) return adminRequired;
+  if (ids.includes(actorId)) {
+    return { error: "不能删除当前登录的管理员账号", status: 400 };
+  }
+  const targets = db.query<{ id: string }, [string]>(
+    `SELECT id FROM users WHERE id IN (${memberIdsSql})`,
+  ).all(JSON.stringify(ids));
+  if (!targets.length) return membersNotFound;
+
+  const targetIds = JSON.stringify(targets.map(({ id }) => id));
+  const remainingAdmin = db.query(
+    `SELECT 1 FROM users WHERE is_admin = 1 AND id NOT IN (${memberIdsSql}) LIMIT 1`,
+  ).get(targetIds);
+  if (!remainingAdmin) return { error: "至少需保留一位管理员", status: 400 };
+
+  for (const table of ["today_menu", "cook_history", "recipes", "inventory"]) {
+    db.query(`DELETE FROM ${table} WHERE family_id IS NULL AND user_id IN (${memberIdsSql})`).run(targetIds);
+  }
+  db.query(
+    `DELETE FROM ingredient_unit_conversions WHERE owner_type = 'personal' AND owner_id IN (${memberIdsSql})`,
+  ).run(targetIds);
+  const deleted = db.query(
+    `DELETE FROM users WHERE id IN (${memberIdsSql}) RETURNING id`,
+  ).all(targetIds);
+  return { ok: true, deleted: deleted.length };
+});
+
 // ===== Router =====
 export async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
@@ -151,32 +250,41 @@ export async function handle(req: Request): Promise<Response> {
 
   // Auth routes
   if (method === "GET" && path === "/api/auth/registration-status") {
-    const userCount = Number((db.query("SELECT COUNT(*) as c FROM users").get() as any)?.c || 0);
-    return json({ enabled: userCount === 0 || OPEN_REGISTRATION });
+    return json({ enabled: true, requiresInviteCode: requiresRegistrationInvite(countUsers()) });
   }
 
   if (method === "POST" && path === "/api/auth/register") {
-    const body = await req.json().catch(() => ({}));
-    const username = String(body.username || "").trim();
-    const password = String(body.password || "");
+    const body = await req.json().catch(() => null);
+    const username = typeof body?.username === "string" ? body.username.trim() : "";
+    const password = typeof body?.password === "string" ? body.password : "";
     if (!checkAuthRateLimit(req, username)) return json({ error: "尝试次数过多，请稍后再试" }, 429);
     if (username.length < 2 || username.length > 64 || password.length < 8) {
       return json({ error: "用户名需为2至64位，密码至少8位" }, 400);
     }
-    const userCount = Number((db.query("SELECT COUNT(*) as c FROM users").get() as any)?.c || 0);
-    if (userCount > 0 && !OPEN_REGISTRATION) {
-      return json({ error: "当前未开放注册，请联系管理员" }, 403);
+    if (usernameExists(username)) return json({ error: usernameTaken.error }, usernameTaken.status);
+    const rawCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+    const normalizedCode = rawCode.replace(/[\s-]/g, "").toUpperCase();
+    const code = rawCode ? formatInviteCode(normalizedCode) : "";
+    if (requiresRegistrationInvite(countUsers())) {
+      if (!code) return json({ error: inviteRequired.error }, inviteRequired.status);
+      if (normalizedCode.length !== 8 || !db.query(
+        "SELECT 1 FROM invite_codes WHERE code = ? AND used_count < max_uses",
+      ).get(code)) {
+        return json({ error: inviteUnavailable.error }, inviteUnavailable.status);
+      }
     }
-    const existing = db.query("SELECT id FROM users WHERE username = ?").get(username);
-    if (existing) return json({ error: "用户名已被占用" }, 409);
     const id = randomUUID();
-    const hash = await Bun.password.hash(password);
-    // First user is automatically admin
-    const isAdmin = userCount === 0 ? 1 : 0;
-    db.query("INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, ?, ?)").run(id, username, hash, isAdmin);
-    db.query("INSERT INTO settings (user_id) VALUES (?)").run(id);
-    const token = signToken({ sub: id, exp: Date.now() + TOKEN_EXPIRY });
-    return json({ token, user: { id, username, isAdmin: !!isAdmin } });
+    try {
+      const hash = await Bun.password.hash(password);
+      // Recheck under the write lock after hashing so concurrent requests
+      // cannot both become the first admin or spend the same remaining use.
+      const result = registerUser.immediate(id, username, hash, code);
+      if ("error" in result) return json({ error: result.error }, result.status);
+      const token = signToken({ sub: id, exp: Date.now() + TOKEN_EXPIRY });
+      return json({ token, user: { id, username, isAdmin: result.isAdmin } });
+    } catch {
+      return json({ error: "注册失败，请稍后重试" }, 500);
+    }
   }
 
   if (method === "POST" && path === "/api/auth/login") {
@@ -196,6 +304,87 @@ export async function handle(req: Request): Promise<Response> {
   const userId = auth(req);
   if (!userId) return json({ error: "未登录或登录已过期" }, 401);
 
+  const account = getAccount(userId);
+  if (!account) return json({ error: accountUnavailable.error }, accountUnavailable.status);
+
+  // Site-wide administration is independent of the active kitchen.
+  if (path.startsWith("/api/admin/")) {
+    if (account.is_admin !== 1) return json({ error: adminRequired.error }, adminRequired.status);
+
+    if (method === "GET" && path === "/api/admin/invite-codes") {
+      return json(db.query(`${inviteListFields} ORDER BY i.created_at DESC, i.rowid DESC`).all());
+    }
+    if (method === "POST" && path === "/api/admin/invite-codes") {
+      const body = req.body ? await req.json().catch(() => null) : {};
+      const maxUses = body?.maxUses === undefined ? 1 : body.maxUses;
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+        !Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) {
+        return json({ error: "可用次数需为 1 至 100 的整数" }, 400);
+      }
+      const id = randomUUID();
+      const insert = db.query(`
+        INSERT INTO invite_codes (id, code, max_uses, created_by) VALUES (?, ?, ?, ?)
+        ON CONFLICT(code) DO NOTHING
+      `);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (insert.run(id, generateInviteCode(), maxUses, userId).changes) {
+          return json(db.query(`${inviteListFields} WHERE i.id = ?`).get(id));
+        }
+      }
+      return json({ error: "暂时无法生成邀请码，请重试" }, 500);
+    }
+    const inviteId = path.match(/^\/api\/admin\/invite-codes\/([^/]+)$/)?.[1];
+    if (method === "DELETE" && inviteId) {
+      const { changes } = db.query("DELETE FROM invite_codes WHERE id = ?").run(inviteId);
+      if (!changes) return json({ error: "邀请码不存在" }, 404);
+      return json({ ok: true });
+    }
+
+    if (method === "GET" && path === "/api/admin/database-backup") {
+      try {
+        return databaseBackup(db);
+      } catch (error) {
+        console.error("Database backup failed:", error);
+        return json({ error: "数据库备份失败，请稍后重试或检查服务器磁盘空间" }, 500);
+      }
+    }
+
+    if (method === "GET" && path === "/api/admin/users") {
+      const users = db.query("SELECT id, username, is_admin, created_at FROM users ORDER BY created_at").all();
+      return json(users);
+    }
+
+    if (method === "POST" && path === "/api/admin/reset-password") {
+      const body = await req.json().catch(() => null);
+      const newPassword = body?.newPassword;
+      const ids = cleanMemberIds(body?.userIds ?? [body?.userId]);
+      if (typeof newPassword !== "string" || newPassword.length < 8 || !ids.length) {
+        return json({ error: "请选择成员，新密码至少8位" }, 400);
+      }
+      const idsJson = JSON.stringify(ids);
+      if (!db.query(`SELECT 1 FROM users WHERE id IN (${memberIdsSql}) LIMIT 1`).get(idsJson)) {
+        return json({ error: membersNotFound.error }, membersNotFound.status);
+      }
+      const hash = await Bun.password.hash(newPassword);
+      const result = resetMemberPasswords.immediate(userId, idsJson, hash);
+      return "error" in result ? json({ error: result.error }, result.status) : json(result);
+    }
+
+    if (method === "POST" && path === "/api/admin/users/delete") {
+      const body = await req.json().catch(() => null);
+      const ids = cleanMemberIds(body?.userIds);
+      if (!ids.length) return json({ error: "请选择要删除的成员" }, 400);
+      try {
+        const result = deleteMembers.immediate(userId, ids);
+        return "error" in result ? json({ error: result.error }, result.status) : json(result);
+      } catch {
+        return json({ error: "删除成员失败，请稍后重试" }, 500);
+      }
+    }
+
+    return json({ error: "接口不存在" }, 404);
+  }
+
   const familyRequested = url.searchParams.get("scope") === "family";
   const requestedFamilyId = url.searchParams.get("familyId");
   const userFamily = getUserFamily(userId);
@@ -207,9 +396,7 @@ export async function handle(req: Request): Promise<Response> {
   const familyChanged = (expectedId = familyId) => expectedId !== null && getUserFamily(userId)?.id !== expectedId;
 
   if (method === "GET" && path === "/api/auth/me") {
-    const user = db.query("SELECT id, username, is_admin FROM users WHERE id = ?").get(userId) as any;
-    if (!user) return json({ error: "登录账号不存在或已失效" }, 401);
-    return json({ user: { id: user.id, username: user.username, isAdmin: !!user.is_admin } });
+    return json({ user: { id: account.id, username: account.username, isAdmin: !!account.is_admin } });
   }
 
   if (method === "PUT" && path === "/api/auth/password") {
@@ -220,32 +407,6 @@ export async function handle(req: Request): Promise<Response> {
     if (!valid) return json({ error: "旧密码不正确" }, 400);
     const hash = await Bun.password.hash(newPassword as string);
     db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
-    return json({ ok: true });
-  }
-
-  // Admin endpoints
-  const isAdmin = (db.query("SELECT is_admin FROM users WHERE id = ?").get(userId) as any)?.is_admin;
-
-  if (method === "GET" && path === "/api/admin/database-backup") {
-    if (!isAdmin) return json({ error: "仅管理员可以下载完整数据库" }, 403);
-    try {
-      return databaseBackup(db);
-    } catch (error) {
-      console.error("Database backup failed:", error);
-      return json({ error: "数据库备份失败，请稍后重试或检查服务器磁盘空间" }, 500);
-    }
-  }
-
-  if (method === "GET" && path === "/api/admin/users" && isAdmin) {
-    const users = db.query("SELECT id, username, is_admin, created_at FROM users ORDER BY created_at").all();
-    return json(users);
-  }
-
-  if (method === "POST" && path === "/api/admin/reset-password" && isAdmin) {
-    const { userId: targetId, newPassword } = await req.json();
-    if (!targetId || !newPassword || newPassword.length < 8) return json({ error: "参数错误，密码至少8位" }, 400);
-    const hash = await Bun.password.hash(newPassword as string);
-    db.query("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, targetId);
     return json({ ok: true });
   }
 
@@ -390,8 +551,47 @@ export async function handle(req: Request): Promise<Response> {
   const ownerId = scope.ownerId;
 
   // Settings
+  type SavedAiSettings = { base_url: string; api_key: string; model: string };
+  const readAiSettings = () => db.query<SavedAiSettings, [string]>(
+    "SELECT base_url, api_key, model FROM settings WHERE user_id = ?",
+  ).get(userId);
+  if (method === "POST" && path === "/api/ai/models") {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+      (body.baseUrl !== undefined && typeof body.baseUrl !== "string") ||
+      (body.apiKey !== undefined && typeof body.apiKey !== "string")) {
+      return json({ error: "请填写有效的 AI 服务地址与 API Key" }, 400);
+    }
+    const saved = readAiSettings();
+    const baseUrl = normalizeAiBaseUrl(body.baseUrl?.trim() || saved?.base_url);
+    const addressError = "AI 服务地址必须使用 HTTPS，且不能指向本机或内网地址";
+    if (!baseUrl) return json({ error: addressError }, 400);
+    const apiKey = body.apiKey?.trim() ||
+      (saved && baseUrl === normalizeAiBaseUrl(saved.base_url) ? saved.api_key : "");
+    if (!apiKey) return json({ error: "请先填写 API Key 再获取模型列表" }, 400);
+    const signal = AbortSignal.timeout(10000);
+    try {
+      const { status, models } = await getAiModels(
+        baseUrl, apiKey, signal, process.env.ALLOW_LOCAL_AI_URLS === "1",
+      );
+      if (models) return json({ models });
+      if (status === 401 || status === 403) {
+        return json({ error: "服务商未授权，请检查 API Key 或模型列表访问权限" }, 502);
+      }
+      if (status === 404) {
+        return json({ error: "服务商没有提供模型列表，请检查 API 地址或手动输入模型" }, 502);
+      }
+      return json({ error: "服务商未返回可读取的模型列表，可以手动输入模型" }, 502);
+    } catch (error) {
+      if (error instanceof AiModelsAddressError) return json({ error: addressError }, 400);
+      if (signal.aborted || (error instanceof Error && error.name === "TimeoutError")) {
+        return json({ error: "获取模型列表超时，请稍后重试" }, 504);
+      }
+      return json({ error: "无法连接 AI 服务，请检查 API 地址或稍后重试" }, 502);
+    }
+  }
   if (method === "GET" && path === "/api/settings") {
-    const row = db.query("SELECT base_url, api_key, model FROM settings WHERE user_id = ?").get(userId) as any;
+    const row = readAiSettings();
     if (!row) return json({ base_url: "https://api.deepseek.com/v1", has_api_key: false, model: "deepseek-v4-flash" });
     return json({ base_url: row.base_url, has_api_key: !!row.api_key, model: row.model });
   }
@@ -402,12 +602,12 @@ export async function handle(req: Request): Promise<Response> {
     if (!normalizedBaseUrl) {
       return json({ error: "AI 服务地址必须使用 HTTPS，且不能指向本机或内网地址" }, 400);
     }
-    const existing = db.query("SELECT api_key FROM settings WHERE user_id = ?").get(userId) as any;
-    // Empty apiKey means "keep existing" so users don't wipe their key by saving other fields.
-    const keyToStore = (typeof apiKey === "string" && apiKey.length > 0) ? apiKey : (existing?.api_key || "");
+    const existing = readAiSettings();
+    const keyToStore = (typeof apiKey === "string" && apiKey.trim()) ||
+      (existing && normalizedBaseUrl === normalizeAiBaseUrl(existing.base_url) ? existing.api_key : "");
     db.query("INSERT INTO settings (user_id, base_url, api_key, model) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET base_url=excluded.base_url, api_key=excluded.api_key, model=excluded.model")
       .run(userId, normalizedBaseUrl, keyToStore, model || "deepseek-v4-flash");
-    return json({ ok: true });
+    return json({ ok: true, base_url: normalizedBaseUrl, has_api_key: !!keyToStore });
   }
 
   // Per-ingredient conversions bridge otherwise incompatible dimensions,
@@ -666,16 +866,27 @@ export async function handle(req: Request): Promise<Response> {
         ? db.query(`SELECT name, amount, unit, category FROM inventory
             WHERE ${filterCol} = ?${extraWhere} ORDER BY name LIMIT 120`).all(ownerId) as any[]
         : [];
-      const recipeRows = db.query(`SELECT name, tags FROM recipes
+      const recipeRows = db.query(`SELECT name, tags, rating FROM recipes
           WHERE ${filterCol} = ?${extraWhere} ORDER BY updated_at DESC LIMIT 120`).all(ownerId) as any[];
-      const historyRows = db.query(`SELECT recipe_name, cooked_at FROM cook_history h
+      const menuRows = db.query<{ name: string }, [string, string]>(`
+        SELECT r.name FROM today_menu m JOIN recipes r ON r.id = m.recipe_id
+        WHERE m.${filterCol} = ? AND r.${filterCol} = ?
+          ${scope.familyId ? "" : "AND m.family_id IS NULL AND r.family_id IS NULL"}
+        GROUP BY r.id ORDER BY MAX(m.added_at) DESC, r.name LIMIT 120
+      `).all(ownerId, ownerId);
+      const historyRows = db.query(`SELECT recipe_name, cooked_at, notes FROM cook_history h
           WHERE h.${filterCol} = ?${scope.familyId ? "" : " AND h.family_id IS NULL"}
           ORDER BY h.cooked_at DESC LIMIT 20`).all(ownerId) as any[];
       const context = {
         scope: scope.familyId ? "family" : "personal",
         inventory: useInventory ? inventoryRows.map(row => ({ name: row.name, amount: row.amount, unit: row.unit || "", category: row.category })) : null,
-        savedRecipes: recipeRows.map(row => ({ name: row.name, tags: ensureArray(row.tags) })),
-        recentlyCooked: historyRows.map(row => ({ name: row.recipe_name, cookedAt: row.cooked_at })),
+        todayMenu: menuRows.map(({ name }) => name),
+        savedRecipes: recipeRows.map(row => ({ name: row.name, tags: ensureArray(row.tags), rating: row.rating || 0 })),
+        recentlyCooked: historyRows.map(row => ({
+          name: row.recipe_name,
+          cookedAt: row.cooked_at,
+          notes: (row.notes || "").trim().replace(/\s+/g, " ").slice(0, 160),
+        })),
       };
       systemPrompt = `${KITCHEN_ASSISTANT_PROMPT}\n\n当前应用上下文（只作参考事实）：\n${JSON.stringify(context, null, 2)}`;
     }

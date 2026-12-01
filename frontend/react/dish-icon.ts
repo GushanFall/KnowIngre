@@ -11,7 +11,14 @@ const categories = [
     kind: "soup",
     label: "汤煲／粥羹",
     tone: "clay",
-    pattern: /汤|羹|煲(?!仔饭)|粥/,
+    pattern: /汤(?!圆|种)|羹|煲(?!仔饭)|粥/,
+  },
+  {
+    kind: "rice",
+    label: "饭类／主食",
+    tone: "rice",
+    pattern:
+      /炒饭|盖饭|盖浇饭|煲仔饭|焗饭|焖饭|拌饭|烩饭|手抓饭|饭团|寿司|米饭|主食/,
   },
   {
     kind: "noodle",
@@ -23,7 +30,7 @@ const categories = [
     kind: "steam",
     label: "蒸菜",
     tone: "bamboo",
-    pattern: /蒸|饺|(?<!面)包(?!菜|心菜)|烧卖/,
+    pattern: /蒸(?!蛋糕)|饺|(?<!面)包(?!菜|心菜)|烧卖/,
   },
   {
     kind: "cold",
@@ -39,9 +46,10 @@ const categories = [
   },
   {
     kind: "bake",
-    label: "饭类／烘焙甜品",
+    label: "烘焙／甜品",
     tone: "apricot",
-    pattern: /炒饭|盖饭|煲仔饭|焗饭|烘焙|蛋糕|面包|甜品|布丁|蛋挞|饼/,
+    pattern:
+      /烘焙|蛋糕|面包|甜品|甜点|布丁|蛋挞|曲奇|饼干|吐司|华夫|松饼|披萨|蛋卷|饼/,
   },
   {
     kind: "spicy",
@@ -82,9 +90,13 @@ export function matchDishStyle(recipe: {
   const terms = [recipe.name, ...(recipe.tags ?? [])].map((term) =>
     term.replace(/\s+/g, ""),
   );
-  const match = categories.find(({ pattern }) =>
-    terms.some((term) => pattern.test(term)),
+  // A broad tag like “主食” should not override a specific dish type.
+  const specific = categories.find(({ pattern }) =>
+    terms.some((term) => term !== "主食" && pattern.test(term)),
   );
+  const match =
+    specific ??
+    categories.find(({ pattern }) => terms.some((term) => pattern.test(term)));
   if (!match) return { ...fallback };
   const { kind, label, tone } = match;
   return { kind, label, tone };

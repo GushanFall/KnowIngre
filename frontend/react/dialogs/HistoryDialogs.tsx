@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { errorMessage, useFeedback } from "../feedback";
 import type { HistoryEntry } from "../types";
 import { localDateTime } from "../utils";
+import { DatePicker, DateTimePicker } from "../components/DatePicker";
+import { parsePickerDateTime } from "../date-picker";
+import { Select } from "../components/Select";
 import { Modal } from "../components/Modal";
 import { AsyncButton, EmptyState, ErrorNotice } from "../components/Controls";
 import { Icon } from "../components/Icon";
+import { DishMark } from "../components/DishMark";
+import { matchDishStyle } from "../dish-icon";
 export function HistoryEntryDialog({ entry }: { entry?: HistoryEntry }) {
   const data = useData();
   const { actions } = useKitchen();
@@ -31,6 +36,11 @@ export function HistoryEntryDialog({ entry }: { entry?: HistoryEntry }) {
   }
   async function save() {
     if (busy) return;
+    const cookedAt = parsePickerDateTime(time);
+    if (!cookedAt) {
+      setError("请选择有效的烹饪日期和时间。");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -40,7 +50,7 @@ export function HistoryEntryDialog({ entry }: { entry?: HistoryEntry }) {
         {
           recipeId: selected?.id || "",
           recipeName: name.trim(),
-          cookedAt: new Date(time).toISOString(),
+          cookedAt: cookedAt.toISOString(),
           notes: notes.trim(),
         },
       );
@@ -104,7 +114,7 @@ export function HistoryEntryDialog({ entry }: { entry?: HistoryEntry }) {
               ))}
             </datalist>
             {selected ? (
-              <p className="text-sm text-muted">已关联菜谱：{selected.name}</p>
+              <p className="text-sm text-muted">已关联菜谱</p>
             ) : (
               <p className="text-sm text-muted">
                 直接填菜名就行，不一定要先建菜谱。
@@ -113,13 +123,12 @@ export function HistoryEntryDialog({ entry }: { entry?: HistoryEntry }) {
           </div>
           <div className="form-group">
             <label htmlFor="history-time">烹饪时间</label>
-            <input
+            <DateTimePicker
               id="history-time"
-              type="datetime-local"
-              required
               value={time}
-              onChange={(event) => {
-                setTime(event.target.value);
+              disabled={busy}
+              onChange={(value) => {
+                setTime(value);
                 setDirty(true);
               }}
             />
@@ -192,11 +201,16 @@ export function HistoryRecordsDialog() {
   }
   async function save(draft: HistoryDraft) {
     if (saving) return;
+    const cookedAt = parsePickerDateTime(draft.time);
+    if (!cookedAt) {
+      setSaveError("请选择有效的烹饪日期和时间。");
+      return;
+    }
     setSaving(true);
     setSaveError("");
     try {
       await actions.write(`/api/history/${draft.entry.id}`, "PATCH", {
-        cookedAt: new Date(draft.time).toISOString(),
+        cookedAt: cookedAt.toISOString(),
         notes: draft.notes,
       });
       setDraft(null);
@@ -271,32 +285,24 @@ export function HistoryRecordsDialog() {
             }
           />
         </label>
-        <label>
-          <span>开始日期</span>
-          <input
-            type="date"
+        <div className="history-records-date">
+          <label htmlFor="history-filter-start">开始日期</label>
+          <DatePicker
+            id="history-filter-start"
             value={filters.from}
-            onChange={(event) =>
-              setFilters((previous) => ({
-                ...previous,
-                from: event.target.value,
-              }))
+            onChange={(from) =>
+              setFilters((previous) => ({ ...previous, from }))
             }
           />
-        </label>
-        <label>
-          <span>结束日期</span>
-          <input
-            type="date"
+        </div>
+        <div className="history-records-date">
+          <label htmlFor="history-filter-end">结束日期</label>
+          <DatePicker
+            id="history-filter-end"
             value={filters.to}
-            onChange={(event) =>
-              setFilters((previous) => ({
-                ...previous,
-                to: event.target.value,
-              }))
-            }
+            onChange={(to) => setFilters((previous) => ({ ...previous, to }))}
           />
-        </label>
+        </div>
         <div className="history-records-filter-actions">
           <button className="btn btn-primary" type="submit">
             筛选
@@ -321,48 +327,55 @@ export function HistoryRecordsDialog() {
         <span role="status">
           {loading ? "正在加载…" : `共 ${result?.total || 0} 条记录`}
         </span>
-        <label>
-          <span>排序</span>
-          <select
-            value={sort}
-            onChange={(event) => {
-              const sort = event.target.value;
-              void leaveEdit(() => {
-                setSort(sort);
-                setPage(1);
-              });
-            }}
+        <div className="history-records-tools">
+          <div className="history-records-setting">
+            <label htmlFor="history-records-sort">排序</label>
+            <Select
+              compact
+              id="history-records-sort"
+              label="排序"
+              value={sort}
+              options={[
+                { value: "newest", label: "最新在前" },
+                { value: "oldest", label: "最早在前" },
+                { value: "name", label: "按菜名" },
+              ]}
+              onChange={(value) =>
+                void leaveEdit(() => {
+                  setSort(value);
+                  setPage(1);
+                })
+              }
+            />
+          </div>
+          <div className="history-records-setting">
+            <label htmlFor="history-records-size">每页</label>
+            <Select
+              compact
+              id="history-records-size"
+              label="每页条数"
+              value={String(size)}
+              options={[10, 20, 50].map((value) => ({
+                value: String(value),
+                label: String(value),
+              }))}
+              onChange={(value) =>
+                void leaveEdit(() => {
+                  setSize(Number(value));
+                  setPage(1);
+                })
+              }
+            />
+          </div>
+          <button
+            className="btn btn-sm"
+            onClick={() =>
+              void leaveEdit(() => actions.open({ kind: "history-entry" }))
+            }
           >
-            <option value="newest">最新在前</option>
-            <option value="oldest">最早在前</option>
-            <option value="name">按菜名</option>
-          </select>
-        </label>
-        <label>
-          <span>每页</span>
-          <select
-            value={size}
-            onChange={(event) => {
-              const size = Number(event.target.value);
-              void leaveEdit(() => {
-                setSize(size);
-                setPage(1);
-              });
-            }}
-          >
-            {[10, 20, 50].map((size) => (
-              <option key={size}>{size}</option>
-            ))}
-          </select>
-        </label>
-        <button
-          className="btn"
-          onClick={() =>
-            void leaveEdit(() => actions.open({ kind: "history-entry" }))
-          }
-        >
-          + 补记
-        </button>
+            + 补记
+          </button>
+        </div>
       </div>
       {error ? (
         <ErrorNotice message={error}>
@@ -375,84 +388,103 @@ export function HistoryRecordsDialog() {
         </ErrorNotice>
       ) : null}
       <div className="history-records-list" aria-busy={loading}>
-        {result?.items.map((item) => (
-          <article className="history-record-row" key={item.id}>
-            <div className="history-record-date">
-              <strong>
-                {new Date(item.cookedAt).toLocaleDateString("zh-CN")}
-              </strong>
-              <span>
-                {new Date(item.cookedAt).toLocaleTimeString("zh-CN", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </span>
-            </div>
-            <div className="history-record-main">
-              <strong>{item.recipeName}</strong>
-              <span>{item.username || "历史记录"}</span>
-              {item.notes ? (
-                <p className="history-record-note">{item.notes}</p>
+        {result?.items.map((item) => {
+          const { kind, tone } = matchDishStyle({
+            name: item.recipeName,
+            tags: item.recipeTags,
+          });
+          const time = localDateTime(item.cookedAt);
+          const notes = item.notes.trim();
+          return (
+            <article className="history-record-row" key={item.id}>
+              <div className="history-record-summary">
+                <DishMark kind={kind} tone={tone} />
+                <div className="history-record-main">
+                  <strong title={item.recipeName}>{item.recipeName}</strong>
+                  <div className="history-record-badges">
+                    <span title={item.username || undefined}>
+                      {item.username || "历史记录"}
+                    </span>
+                    {[...new Set(item.recipeTags)].slice(0, 2).map((tag) => (
+                      <span key={tag} title={tag}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {notes ? (
+                <p className="history-record-note" title={notes}>
+                  <span>{notes}</span>
+                </p>
               ) : null}
-            </div>
-            <div className="history-record-actions">
-              <button
-                className="btn-icon history-record-edit-button"
-                aria-label={`编辑${item.recipeName}的时间和备注`}
-                onClick={() =>
-                  void leaveEdit(() => {
-                    if (draft?.entry.id !== item.id) {
-                      setDraft({
-                        entry: item,
-                        time: localDateTime(item.cookedAt),
-                        notes: item.notes,
-                      });
+              <div className="history-record-tools">
+                <time className="history-record-date" dateTime={item.cookedAt}>
+                  {time.replaceAll("-", "/").replace("T", " ")}
+                </time>
+                <div className="history-record-actions">
+                  <button
+                    className="btn-icon history-record-edit-button"
+                    aria-label={`编辑${item.recipeName}的时间和备注`}
+                    onClick={() =>
+                      void leaveEdit(() => {
+                        if (draft?.entry.id !== item.id) {
+                          setDraft({
+                            entry: item,
+                            time: localDateTime(item.cookedAt),
+                            notes: item.notes,
+                          });
+                        }
+                      })
                     }
-                  })
-                }
-              >
-                <Icon name="edit" />
-              </button>
-              <AsyncButton
-                className="btn-icon history-record-delete"
-                aria-label={`删除${item.recipeName}的记录`}
-                onClick={async () => {
-                  if (!(await mayDiscard())) return;
-                  if (
-                    await confirm({
-                      title: "删除做菜记录",
-                      message:
-                        "删除后不会恢复当时扣掉的库存，对应菜谱里的这次做菜日期也会一并去掉。",
-                      confirmText: "删除",
-                    })
-                  ) {
-                    setSaving(true);
-                    try {
-                      await actions.write(`/api/history/${item.id}`, "DELETE");
-                      setDraft(null);
-                      setSaveError("");
-                      setRevision((value) => value + 1);
-                    } finally {
-                      setSaving(false);
-                    }
-                  }
-                }}
-              >
-                <Icon name="trash" />
-              </AsyncButton>
-            </div>
-            {draft?.entry.id === item.id ? (
-              <HistoryEditForm
-                draft={draft}
-                busy={saving}
-                error={saveError}
-                onChange={setDraft}
-                onSave={() => void save(draft)}
-                onCancel={() => void leaveEdit()}
-              />
-            ) : null}
-          </article>
-        ))}
+                  >
+                    <Icon name="edit" />
+                  </button>
+                  <AsyncButton
+                    className="btn-icon history-record-delete"
+                    aria-label={`删除${item.recipeName}的记录`}
+                    onClick={async () => {
+                      if (!(await mayDiscard())) return;
+                      if (
+                        await confirm({
+                          title: "删除做菜记录",
+                          message:
+                            "删除后不会恢复当时扣掉的库存，对应菜谱里的这次做菜日期也会一并去掉。",
+                          confirmText: "删除",
+                        })
+                      ) {
+                        setSaving(true);
+                        try {
+                          await actions.write(
+                            `/api/history/${item.id}`,
+                            "DELETE",
+                          );
+                          setDraft(null);
+                          setSaveError("");
+                          setRevision((value) => value + 1);
+                        } finally {
+                          setSaving(false);
+                        }
+                      }
+                    }}
+                  >
+                    <Icon name="trash" />
+                  </AsyncButton>
+                </div>
+              </div>
+              {draft?.entry.id === item.id ? (
+                <HistoryEditForm
+                  draft={draft}
+                  busy={saving}
+                  error={saveError}
+                  onChange={setDraft}
+                  onSave={() => void save(draft)}
+                  onCancel={() => void leaveEdit()}
+                />
+              ) : null}
+            </article>
+          );
+        })}
       </div>
       {!loading && !error && result && !result.items.length ? (
         <EmptyState
@@ -499,6 +531,7 @@ function HistoryEditForm({
   onSave: () => void;
   onCancel: () => void;
 }) {
+  const timeId = useId();
   return (
     <form
       className="history-record-edit"
@@ -507,34 +540,43 @@ function HistoryEditForm({
         onSave();
       }}
     >
-      <label>
-        <span>烹饪时间</span>
-        <input
-          type="datetime-local"
-          required
-          disabled={busy}
+      <div className="form-group">
+        <label htmlFor={timeId}>烹饪时间</label>
+        <DateTimePicker
+          id={timeId}
           value={draft.time}
-          onChange={(event) => onChange({ ...draft, time: event.target.value })}
+          disabled={busy}
+          onChange={(time) => onChange({ ...draft, time })}
         />
-      </label>
-      <label>
-        <span>备注</span>
+      </div>
+      <div className="form-group">
+        <label htmlFor={timeId + "-notes"}>下厨心得</label>
         <textarea
+          id={timeId + "-notes"}
           maxLength={1000}
+          rows={3}
+          placeholder="记录口味、火候或下次想微调的地方"
           disabled={busy}
           value={draft.notes}
           onChange={(event) =>
             onChange({ ...draft, notes: event.target.value })
           }
         />
-      </label>
-      <button className="btn btn-primary" type="submit" disabled={busy}>
-        保存
-      </button>
-      <button className="btn" type="button" disabled={busy} onClick={onCancel}>
-        取消
-      </button>
+      </div>
       {error ? <ErrorNotice message={error} /> : null}
+      <div className="history-record-edit-actions">
+        <button
+          className="btn"
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          取消
+        </button>
+        <button className="btn btn-primary" type="submit" disabled={busy}>
+          {busy ? "保存中…" : "保存修改"}
+        </button>
+      </div>
     </form>
   );
 }

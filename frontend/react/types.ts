@@ -22,8 +22,9 @@ export interface Recipe {
   source: string;
   rating: number;
   cookedDates: string[];
+  created_at?: string;
 }
-export type RecipeDraft = Omit<Recipe, "id" | "cookedDates">;
+export type RecipeDraft = Omit<Recipe, "id" | "cookedDates" | "created_at">;
 export interface Inventory {
   id: string;
   name: string;
@@ -31,6 +32,7 @@ export interface Inventory {
   unit: string;
   category: string;
   version: number;
+  updated_at?: string;
 }
 export interface HistoryEntry {
   id: string;
@@ -102,7 +104,8 @@ export interface Deduction {
   unit: string;
 }
 export type CookSelection =
-  { kind: "single"; recipeId: string } | { kind: "menu" };
+  | { kind: "single"; recipeId: string }
+  | { kind: "menu"; initialPlan?: CookPlan };
 export type ActiveDialog =
   | { kind: "recipe"; id?: string }
   | { kind: "inventory"; id?: string; name?: string }

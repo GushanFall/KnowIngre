@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { refreshErrorMessage, useData, useKitchen } from "../data";
 import type { CookItem, CookPlan, CookSelection, KitchenData } from "../types";
 import { errorMessage, useFeedback } from "../feedback";
-import { cookDrafts, cookDeductions, type CookDraft } from "../cooking";
+import {
+  cookDrafts,
+  cookDeductions,
+  cookStockNotices,
+  type CookDraft,
+} from "../cooking";
+import { Select } from "../components/Select";
 import { Modal } from "../components/Modal";
 import { ErrorNotice } from "../components/Controls";
+import { DelayedFallback } from "../components/DelayedFallback";
 export default function CookDialog({
   selection,
 }: {
@@ -14,9 +21,15 @@ export default function CookDialog({
   const { state, actions } = useKitchen();
   const { notify } = useFeedback();
   const [initial] = useState(data);
-  const [plan, setPlan] = useState<CookPlan | null>(null);
-  const [ids, setIds] = useState<string[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, CookDraft>>({});
+  const initialPlan =
+    selection.kind === "menu" ? selection.initialPlan : undefined;
+  const [plan, setPlan] = useState<CookPlan | null>(initialPlan ?? null);
+  const [ids, setIds] = useState(() =>
+    selection.kind === "menu" ? [...initial.todayMenu] : [selection.recipeId],
+  );
+  const [drafts, setDrafts] = useState<Record<string, CookDraft>>(() =>
+    initialPlan ? cookDrafts(initialPlan.items) : {},
+  );
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,12 +69,13 @@ export default function CookDialog({
     [selection, endpoint, actions, notify],
   );
   useEffect(() => {
-    void load(initial).catch((error) => {
-      if (!(error instanceof Error && error.name === "AbortError"))
-        setError(errorMessage(error));
-    });
+    if (!initialPlan)
+      void load(initial).catch((error) => {
+        if (!(error instanceof Error && error.name === "AbortError"))
+          setError(errorMessage(error));
+      });
     return () => controller.current?.abort();
-  }, [load, initial]);
+  }, [load, initial, initialPlan]);
   async function run(task: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
@@ -132,12 +146,7 @@ export default function CookDialog({
   }
   const matched =
     plan?.items.filter((item) => item.inventoryId && !item.skipDeduction) || [];
-  const missing =
-    plan?.items.filter((item) => !item.inventoryId).map((item) => item.name) ||
-    [];
-  const pantry =
-    plan?.items.filter((item) => item.skipDeduction).map((item) => item.name) ||
-    [];
+  const { missing, pantry } = cookStockNotices(plan?.items ?? []);
   const unresolved = matched.filter(
     (item) =>
       drafts[item.inventoryId!]?.action === "deduct" &&
@@ -162,11 +171,13 @@ export default function CookDialog({
             className={`cook-feedback${unresolved ? " needs-review" : ""}`}
             role="status"
           >
-            {!plan
-              ? "正在核对库存…"
-              : unresolved
-                ? `还有 ${unresolved} 项需要确认`
-                : "余量已确认，准备记下这顿饭"}
+            {!plan ? (
+              <DelayedFallback>正在核对库存…</DelayedFallback>
+            ) : unresolved ? (
+              `还有 ${unresolved} 项需要确认`
+            ) : (
+              "余量已确认，准备记下这顿饭"
+            )}
           </span>
           <div className="inline-actions">
             <button className="btn" disabled={busy} onClick={actions.close}>
@@ -193,15 +204,26 @@ export default function CookDialog({
         </>
       }
     >
-      <p className="cook-intro">
-        本次制作：
-        {ids
-          .map((id) => data.recipes.find((recipe) => recipe.id === id)?.name)
-          .join("、")}
-        （相同食材已自动合并用量）。
-        <br />
-        核对一下用完后的余量，没问题就可以记下这顿饭。
-      </p>
+      <div className="cook-intro-row">
+        <p className="cook-intro">
+          本次制作：
+          {ids
+            .map((id) => data.recipes.find((recipe) => recipe.id === id)?.name)
+            .join("、")}
+          （相同食材已自动合并用量）。
+          <br />
+          核对一下用完后的余量，没问题就可以记下这顿饭。
+        </p>
+        {plan && !error && !state.error && !needsPreview ? (
+          <button
+            className="btn btn-sm"
+            disabled={busy || state.scopeInvalid}
+            onClick={() => void recalculate()}
+          >
+            重新计算
+          </button>
+        ) : null}
+      </div>
       {missing.length ? (
         <p className="done-conversion-note done-conversion-note--warn">
           库存里没记这些食材：{missing.join("、")}（仅记录做菜，不扣库存）。
@@ -251,9 +273,11 @@ export default function CookDialog({
           </details>
         </fieldset>
       ) : !error ? (
-        <div className="loading-state" role="status">
-          正在计算合计用量…
-        </div>
+        <DelayedFallback>
+          <div className="loading-state" role="status">
+            正在计算合计用量…
+          </div>
+        </DelayedFallback>
       ) : null}
       {error && state.error ? <ErrorNotice message={error} /> : null}
       {error || state.error || needsPreview ? (
@@ -289,6 +313,7 @@ function CookRow({
   canSaveConversion: boolean;
   saveConversion: (factor: number) => Promise<void>;
 }) {
+  const selectId = useId();
   const [factor, setFactor] = useState("");
   const [open, setOpen] = useState(
     item.status !== "ready" ||
@@ -426,20 +451,20 @@ function CookRow({
               />
             </span>
           </div>
-          <label className="done-field cook-action-field">
-            <span>本次怎么处理</span>
-            <select
-              aria-label={`${item.name}的处理方式`}
+          <div className="done-field cook-action-field">
+            <label htmlFor={selectId}>本次怎么处理</label>
+            <Select
+              id={selectId}
+              label={`${item.name}的处理方式`}
               value={draft.action}
-              onChange={(event) =>
-                change({ action: event.target.value as CookDraft["action"] })
-              }
-            >
-              <option value="deduct">按填写的余量更新库存</option>
-              <option value="skip">这次不扣减库存</option>
-              <option value="remove">全用完了，移出库存</option>
-            </select>
-          </label>
+              options={[
+                { value: "deduct", label: "按填写的余量更新库存" },
+                { value: "skip", label: "这次不扣减库存" },
+                { value: "remove", label: "全用完了，移出库存" },
+              ]}
+              onChange={(action) => change({ action })}
+            />
+          </div>
         </div>
       </div>
     </details>

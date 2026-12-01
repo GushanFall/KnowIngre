@@ -13,10 +13,30 @@ import { errorMessage } from "../feedback";
 import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import type { ChatTurn } from "../types";
-export default function AssistantDialog() {
+
+import {
+  assistantQuestionKey,
+  buildAssistantHints,
+  normalizeAssistantQuestions,
+} from "../assistant-hints";
+
+function readQuestions(key: string, fallback: string[] = []) {
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ? normalizeAssistantQuestions(JSON.parse(stored)) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function AssistantDialog({ userId }: { userId: string }) {
   const data = useData();
   const { state, actions } = useKitchen();
   const { turns, updateTurns } = useChat(state.familyId);
+  const questionKey = assistantQuestionKey(userId, state.familyId);
+  const [recentQuestions, setRecentQuestions] = useState(() =>
+    readQuestions(questionKey),
+  );
   const [input, setInput] = useState("");
   const [inventory, setInventory] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -46,10 +66,30 @@ export default function AssistantDialog() {
       scroller.current.scrollTop = scroller.current.scrollHeight;
     }
   }, [turns]);
+  const hints = buildAssistantHints({
+    inventory: data.inventory,
+    recipes: data.recipes,
+    history: data.history,
+    todayMenu: data.todayMenu,
+    recentQuestions,
+    useInventory: inventory,
+    now: new Date(),
+  });
+
   async function send(value: string, retry?: ChatTurn) {
     const question = value.trim();
     if (!question || active.current || state.scopeInvalid) return;
     const useInventory = retry?.useInventory ?? inventory;
+    const questions = normalizeAssistantQuestions([
+      question,
+      ...readQuestions(questionKey, recentQuestions),
+    ]);
+    setRecentQuestions(questions);
+    try {
+      localStorage.setItem(questionKey, JSON.stringify(questions));
+    } catch {
+      // Session state still provides hints when browser storage is unavailable.
+    }
     const id =
       retry?.id ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
     const controller = new AbortController();
@@ -106,19 +146,35 @@ export default function AssistantDialog() {
       contentClassName="assistant-modal"
     >
       <div className="kitchen-context-bar">
-        <label>
-          <input
-            type="checkbox"
-            checked={inventory}
+        <div className="kitchen-context-options">
+          <button
+            type="button"
+            className="kitchen-inventory-toggle"
+            aria-pressed={inventory}
             disabled={busy}
-            onChange={(event) => setInventory(event.target.checked)}
-          />
-          结合手头库存推荐
-        </label>
-        <span>
-          {state.scope === "family" ? "家庭" : "个人"}厨房 ·{" "}
-          {inventory ? `已参考 ${data.inventory.length} 种库存` : "仅自由问答"}
-        </span>
+            onClick={() => setInventory((previous) => !previous)}
+          >
+            {inventory ? <Icon name="check" /> : null}
+            结合手头库存推荐
+          </button>
+          <span>
+            {state.scope === "family" ? "家庭" : "个人"}厨房 ·{" "}
+            {inventory
+              ? `已参考 ${data.inventory.length} 种库存`
+              : "仅自由问答"}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm assistant-clear"
+          disabled={busy || !turns.length}
+          onClick={() => {
+            stickToBottom.current = true;
+            updateTurns(() => []);
+          }}
+        >
+          清空对话
+        </button>
       </div>
       <div
         className="kitchen-messages"
@@ -132,11 +188,24 @@ export default function AssistantDialog() {
       >
         {!turns.length ? (
           <div className="kitchen-welcome">
-            <Icon name="sparkle" className="icon-lg" />
-            <strong>今天拿不定主意？随便问问</strong>
-            <p>
-              可以问“冰箱里这些能做什么”，也可以聊某样食材的做法、搭配或火候。
-            </p>
+            <span className="kitchen-welcome-mark">
+              <Icon name="sparkle" className="icon-lg" />
+            </span>
+            <h3>今天拿不定主意？聊聊看</h3>
+            <p>聊聊手头食材、想吃的口味，或拿不准的做法。</p>
+            <div className="kitchen-quick-prompts">
+              {hints.cards.map(({ label, prompt }, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  disabled={busy || state.scopeInvalid}
+                  onClick={() => void send(prompt)}
+                >
+                  <span className="kitchen-prompt-label">{label}</span>
+                  <span>{prompt}</span>
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           turns.map((turn) => (
@@ -178,21 +247,6 @@ export default function AssistantDialog() {
         )}
       </div>
       <div className="kitchen-composer-area">
-        <div className="kitchen-quick-prompts">
-          {[
-            "看看家里现有食材能做什么？",
-            "冰箱快见底了，有啥简单下饭菜？",
-            "推荐一道没做过的快手菜",
-          ].map((prompt) => (
-            <button
-              key={prompt}
-              disabled={busy || state.scopeInvalid}
-              onClick={() => void send(prompt)}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
         <form
           className="kitchen-composer"
           onSubmit={(event) => {
@@ -205,10 +259,11 @@ export default function AssistantDialog() {
           </label>
           <textarea
             id="kitchen-input"
+            aria-describedby="kitchen-composer-hint"
             rows={2}
             maxLength={1200}
             value={input}
-            placeholder="聊聊手头食材、想吃的口味或做法…"
+            placeholder={hints.placeholder}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (
@@ -221,45 +276,88 @@ export default function AssistantDialog() {
               }
             }}
           />
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={busy || state.scopeInvalid || !input.trim()}
-          >
-            {busy ? "回答中…" : "发送"}
-          </button>
+          <div className="kitchen-composer-actions">
+            <span id="kitchen-composer-hint">
+              Enter 发送 · Shift + Enter 换行
+            </span>
+            <button
+              type={busy ? "button" : "submit"}
+              className={busy ? "btn assistant-stop" : "btn btn-primary"}
+              disabled={!busy && (state.scopeInvalid || !input.trim())}
+              onClick={
+                busy
+                  ? () => {
+                      stop();
+                      setBusy(false);
+                    }
+                  : undefined
+              }
+            >
+              {busy ? "停止" : "发送"}
+            </button>
+          </div>
         </form>
-        <div className="assistant-toolbar">
-          <span>Enter 发送 · Shift + Enter 换行</span>
-          <button
-            className="filter-reset"
-            disabled={busy}
-            onClick={() => updateTurns(() => [])}
-          >
-            清空对话
-          </button>
-        </div>
       </div>
     </Modal>
   );
 }
+function inlineText(text: string) {
+  return text
+    .split(/(\*\*[^*]+\*\*)/)
+    .map((piece, index) =>
+      piece.startsWith("**") && piece.endsWith("**") ? (
+        <strong key={index}>{piece.slice(2, -2)}</strong>
+      ) : (
+        piece
+      ),
+    );
+}
+
+type MessageBlock =
+  | { kind: "heading" | "paragraph"; text: string }
+  | { kind: "ul" | "ol"; items: string[]; start?: number };
+
 function MessageText({ text }: { text: string }) {
-  return (
-    <>
-      {text.split("\n").map((line, index) => (
-        <div key={index}>
-          {line
-            .replace(/^\s*#{1,3}\s+/, "")
-            .split(/(\*\*[^*]+\*\*)/)
-            .map((piece, part) =>
-              piece.startsWith("**") && piece.endsWith("**") ? (
-                <strong key={part}>{piece.slice(2, -2)}</strong>
-              ) : (
-                piece
-              ),
-            ) || "\u00a0"}
-        </div>
-      ))}
-    </>
-  );
+  const blocks: MessageBlock[] = [];
+  let list: Extract<MessageBlock, { items: string[] }> | undefined;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const bullet = /^[-*+]\s+(.+)/.exec(line);
+    const numbered = /^(\d+)(?:[.)]\s+|、\s*)(.+)/.exec(line);
+    const item = numbered?.[2] ?? bullet?.[1];
+    if (item) {
+      const kind = numbered ? "ol" : "ul";
+      if (list?.kind !== kind) {
+        list = {
+          kind,
+          items: [],
+          start: numbered ? Number(numbered[1]) : undefined,
+        };
+        blocks.push(list);
+      }
+      list.items.push(item);
+      continue;
+    }
+    list = undefined;
+    const heading = /^#{1,6}\s+(.+)/.exec(line);
+    if (line)
+      blocks.push({
+        kind: heading ? "heading" : "paragraph",
+        text: heading?.[1] ?? line,
+      });
+  }
+  return blocks.map((block, index) => {
+    if ("items" in block) {
+      const Tag = block.kind;
+      return (
+        <Tag key={index} start={block.start}>
+          {block.items.map((item, itemIndex) => (
+            <li key={itemIndex}>{inlineText(item)}</li>
+          ))}
+        </Tag>
+      );
+    }
+    const Tag = block.kind === "heading" ? "h4" : "p";
+    return <Tag key={index}>{inlineText(block.text)}</Tag>;
+  });
 }

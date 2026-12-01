@@ -20,6 +20,16 @@ db.exec(`
     is_admin INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS invite_codes (
+    id TEXT PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    max_uses INTEGER NOT NULL CHECK(max_uses >= 1),
+    used_count INTEGER NOT NULL DEFAULT 0 CHECK(used_count >= 0),
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    last_used_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_invite_codes_created ON invite_codes(created_at DESC);
   CREATE TABLE IF NOT EXISTS recipes (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,

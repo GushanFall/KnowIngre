@@ -1,8 +1,15 @@
+import {
+  preloadHistoryEntryDialog,
+  preloadHistoryRecordsDialog,
+  preloadRecipeDialog,
+} from "../dialog-loaders";
 import { useId, useState, type CSSProperties } from "react";
 import { useData, useKitchen } from "../data";
 import type { HistoryEntry } from "../types";
 import { historyStreak, localDate } from "../utils";
 import { PageHeader, EmptyState } from "../components/Controls";
+import { Select } from "../components/Select";
+import { SlidingIndicator } from "../components/SlidingIndicator";
 import { Icon } from "../components/Icon";
 const recentDateCount = 6;
 
@@ -89,12 +96,16 @@ export default function History() {
       >
         <button
           className="btn"
+          onPointerEnter={preloadHistoryRecordsDialog}
+          onFocus={preloadHistoryRecordsDialog}
           onClick={() => actions.open({ kind: "history-records" })}
         >
           全部记录
         </button>
         <button
           className="btn btn-primary"
+          onPointerEnter={preloadHistoryEntryDialog}
+          onFocus={preloadHistoryEntryDialog}
           onClick={() => actions.open({ kind: "history-entry" })}
         >
           + 补记一次
@@ -125,83 +136,90 @@ export default function History() {
                   {months.reduce((sum, count) => sum + count, 0)} 次
                 </p>
               </div>
-              <label className="history-year-select">
-                <span>年份</span>
-                <select
-                  value={year}
-                  onChange={(event) => {
-                    setYear(Number(event.target.value));
+              <div className="history-year-select">
+                <label htmlFor="history-calendar-year">年份</label>
+                <Select
+                  compact
+                  id="history-calendar-year"
+                  label="年份"
+                  value={String(year)}
+                  options={years.map((value) => ({
+                    value: String(value),
+                    label: String(value),
+                  }))}
+                  onChange={(value) => {
+                    setYear(Number(value));
                     setSelected("");
                     setDateCount(recentDateCount);
                   }}
-                >
-                  {years.map((year) => (
-                    <option key={year}>{year}</option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
             </div>
             <div className="history-calendar-scroll">
-              <div className="history-months" style={weekStyle}>
-                {months.map((_, month) => (
-                  <span
-                    key={month}
-                    style={{
-                      gridColumn:
-                        Math.floor(
-                          (start.getDay() +
-                            Math.round(
-                              (+new Date(year, month, 1) - +start) / 86400000,
-                            )) /
-                            7,
-                        ) + 1,
-                    }}
-                  >
-                    {month + 1}月
-                  </span>
-                ))}
-              </div>
-              <div className="history-calendar-row">
-                <div className="history-weekdays">
-                  {["日", "", "二", "", "四", "", "六"].map((label, index) => (
-                    <span key={index}>{label}</span>
+              <div className="history-calendar-grid" style={weekStyle}>
+                <div className="history-months">
+                  {months.map((_, month) => (
+                    <span
+                      key={month}
+                      style={{
+                        gridColumn:
+                          Math.floor(
+                            (start.getDay() +
+                              Math.round(
+                                (+new Date(year, month, 1) - +start) / 86400000,
+                              )) /
+                              7,
+                          ) + 1,
+                      }}
+                    >
+                      {month + 1}月
+                    </span>
                   ))}
                 </div>
-                <div
-                  className="history-heatmap"
-                  style={weekStyle}
-                  role="group"
-                  aria-label={`${year} 年烹饪日历`}
-                >
-                  {Array.from({ length: days }, (_, index) => {
-                    const date = new Date(year, 0, index + 1);
-                    const key = localDate(date);
-                    const count = daily.get(key) || 0;
-                    const style = {
-                      gridColumn: Math.floor((start.getDay() + index) / 7) + 1,
-                      gridRow: date.getDay() + 1,
-                    };
-                    return count ? (
-                      <button
-                        key={key}
-                        className={`history-heat-cell level-${Math.max(1, Math.ceil((count / maxDay) * 4))}${selected === key ? " selected" : ""}`}
-                        style={style}
-                        title={`${key}，做了 ${count} 道菜`}
-                        aria-label={`${key}，做了 ${count} 道菜`}
-                        aria-pressed={selected === key}
-                        onClick={() => setSelected(key)}
-                      >
-                        <span>{count}</span>
-                      </button>
-                    ) : (
-                      <span
-                        key={key}
-                        className="history-heat-cell level-0"
-                        style={style}
-                        aria-hidden="true"
-                      />
-                    );
-                  })}
+                <div className="history-calendar-row">
+                  <div className="history-weekdays">
+                    {["日", "", "二", "", "四", "", "六"].map(
+                      (label, index) => (
+                        <span key={index}>{label}</span>
+                      ),
+                    )}
+                  </div>
+                  <div
+                    className="history-heatmap"
+                    role="group"
+                    aria-label={`${year} 年烹饪日历`}
+                  >
+                    {Array.from({ length: days }, (_, index) => {
+                      const date = new Date(year, 0, index + 1);
+                      const key = localDate(date);
+                      const count = daily.get(key) || 0;
+                      const style = {
+                        gridColumn:
+                          Math.floor((start.getDay() + index) / 7) + 1,
+                        gridRow: date.getDay() + 1,
+                      };
+                      return count ? (
+                        <button
+                          key={key}
+                          className={`history-heat-cell level-${Math.max(1, Math.ceil((count / maxDay) * 4))}${selected === key ? " selected" : ""}`}
+                          style={style}
+                          title={`${key}，做了 ${count} 道菜`}
+                          aria-label={`${key}，做了 ${count} 道菜`}
+                          aria-pressed={selected === key}
+                          onClick={() => setSelected(key)}
+                        >
+                          <span>{count}</span>
+                        </button>
+                      ) : (
+                        <span
+                          key={key}
+                          className="history-heat-cell level-0"
+                          style={style}
+                          aria-hidden="true"
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -291,13 +309,13 @@ export default function History() {
                   >
                     <strong>{count || ""}</strong>
                     <div className="history-month-track">
-                      <span
-                        style={{
-                          height: count
-                            ? `${Math.max(8, (count / Math.max(1, ...months)) * 100)}%`
-                            : "0",
-                        }}
-                      />
+                      {count > 0 ? (
+                        <span
+                          style={{
+                            height: `${Math.max(8, (count / Math.max(1, ...months)) * 100)}%`,
+                          }}
+                        />
+                      ) : null}
                     </div>
                     <small>{month + 1}月</small>
                   </div>
@@ -311,10 +329,11 @@ export default function History() {
               <span>下方“最常做的菜”和“口味偏好”按此时段统计</span>
             </div>
             <div
-              className="history-range"
+              className="history-range sliding-control"
               role="group"
               aria-label="图表统计范围"
             >
+              <SlidingIndicator activeKey={range} />
               {[
                 ["30", "近 30 天"],
                 ["year", "今年"],
@@ -350,6 +369,8 @@ export default function History() {
                           (recipe) => recipe.id === item.recipeId,
                         )
                       }
+                      onPointerEnter={preloadRecipeDialog}
+                      onFocus={preloadRecipeDialog}
                       onClick={() =>
                         actions.open({ kind: "recipe", id: item.recipeId! })
                       }
@@ -366,7 +387,11 @@ export default function History() {
                     <strong>{item.count} 次</strong>
                   </div>
                 ))}
-                {!ranked.length ? <p>这段时间还没留下下厨记录</p> : null}
+                {!ranked.length ? (
+                  <p className="history-chart-empty">
+                    这段时间还没留下下厨记录
+                  </p>
+                ) : null}
               </div>
             </section>
             <section className="history-section">
@@ -389,6 +414,11 @@ export default function History() {
                     </div>
                   </div>
                 ))}
+                {!tagCounts.length ? (
+                  <p className="history-chart-empty">
+                    这段时间还没留下口味记录
+                  </p>
+                ) : null}
               </div>
             </section>
           </div>
@@ -397,6 +427,8 @@ export default function History() {
               <h3>最近做过</h3>
               <button
                 className="btn btn-sm"
+                onPointerEnter={preloadHistoryRecordsDialog}
+                onFocus={preloadHistoryRecordsDialog}
                 onClick={() => actions.open({ kind: "history-records" })}
               >
                 查看全部记录
@@ -429,6 +461,8 @@ function Timeline({ items }: { items: HistoryEntry[] }) {
               disabled={
                 !data.recipes.some((recipe) => recipe.id === item.recipeId)
               }
+              onPointerEnter={preloadRecipeDialog}
+              onFocus={preloadRecipeDialog}
               onClick={() =>
                 actions.open({ kind: "recipe", id: item.recipeId! })
               }
@@ -443,6 +477,8 @@ function Timeline({ items }: { items: HistoryEntry[] }) {
           <button
             className="btn-icon"
             aria-label={`编辑${item.recipeName}的做菜记录`}
+            onPointerEnter={preloadHistoryEntryDialog}
+            onFocus={preloadHistoryEntryDialog}
             onClick={() => actions.open({ kind: "history-entry", entry: item })}
           >
             <Icon name="edit" />
