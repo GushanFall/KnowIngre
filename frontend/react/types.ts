@@ -12,6 +12,11 @@ export interface Ingredient {
   quantity?: number;
   optional?: boolean;
 }
+export type RecipePhoto = {
+  id: string;
+  url: string;
+  uploadedAt: string | null;
+};
 export interface Recipe {
   id: string;
   name: string;
@@ -23,6 +28,9 @@ export interface Recipe {
   rating: number;
   cookedDates: string[];
   created_at?: string;
+  imageId?: string;
+  imageUrl?: string;
+  images?: RecipePhoto[];
 }
 export type RecipeDraft = Omit<Recipe, "id" | "cookedDates" | "created_at">;
 export interface Inventory {

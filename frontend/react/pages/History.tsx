@@ -11,6 +11,8 @@ import { PageHeader, EmptyState } from "../components/Controls";
 import { Select } from "../components/Select";
 import { SlidingIndicator } from "../components/SlidingIndicator";
 import { Icon } from "../components/Icon";
+import { DishMark } from "../components/DishMark";
+import { matchDishStyle } from "../dish-icon";
 const recentDateCount = 6;
 
 export default function History() {
@@ -446,45 +448,64 @@ function Timeline({ items }: { items: HistoryEntry[] }) {
   const { state, actions } = useKitchen();
   return (
     <div className="history-timeline">
-      {items.map((item) => (
-        <article className="history-timeline-item" key={item.id}>
-          <span className="history-timeline-dot" />
-          <time className="history-timeline-date">
-            {new Date(item.cookedAt).toLocaleDateString("zh-CN", {
-              month: "short",
-              day: "numeric",
-            })}
-          </time>
-          <div className="history-timeline-main">
+      {items.map((item) => {
+        const { kind, tone } = matchDishStyle({
+          name: item.recipeName,
+          tags: item.recipeTags,
+        });
+        return (
+          <article className="history-timeline-item" key={item.id}>
+            <DishMark kind={kind} tone={tone} />
+            <div className="history-timeline-main">
+              <div className="history-timeline-title">
+                <button
+                  type="button"
+                  className="plain-button"
+                  title={item.recipeName}
+                  disabled={
+                    !data.recipes.some((recipe) => recipe.id === item.recipeId)
+                  }
+                  onPointerEnter={preloadRecipeDialog}
+                  onFocus={preloadRecipeDialog}
+                  onClick={() =>
+                    actions.open({ kind: "recipe", id: item.recipeId! })
+                  }
+                >
+                  {item.recipeName}
+                </button>
+                {state.scope === "family" ? (
+                  <small title={item.username || undefined}>
+                    {item.username || "历史记录"}
+                  </small>
+                ) : null}
+              </div>
+            </div>
+            {item.notes.trim() ? (
+              <p className="history-timeline-note" title={item.notes}>
+                {item.notes}
+              </p>
+            ) : null}
+            <time className="history-timeline-date" dateTime={item.cookedAt}>
+              {new Date(item.cookedAt).toLocaleDateString("zh-CN", {
+                month: "short",
+                day: "numeric",
+              })}
+            </time>
             <button
-              className="plain-button"
-              disabled={
-                !data.recipes.some((recipe) => recipe.id === item.recipeId)
-              }
-              onPointerEnter={preloadRecipeDialog}
-              onFocus={preloadRecipeDialog}
+              type="button"
+              className="history-icon-button"
+              aria-label={`编辑${item.recipeName}的做菜记录`}
+              onPointerEnter={preloadHistoryEntryDialog}
+              onFocus={preloadHistoryEntryDialog}
               onClick={() =>
-                actions.open({ kind: "recipe", id: item.recipeId! })
+                actions.open({ kind: "history-entry", entry: item })
               }
             >
-              {item.recipeName}
+              <Icon name="edit" />
             </button>
-            {state.scope === "family" ? (
-              <small>{item.username || "历史记录"}</small>
-            ) : null}
-            {item.notes ? <p>{item.notes}</p> : null}
-          </div>
-          <button
-            className="btn-icon"
-            aria-label={`编辑${item.recipeName}的做菜记录`}
-            onPointerEnter={preloadHistoryEntryDialog}
-            onFocus={preloadHistoryEntryDialog}
-            onClick={() => actions.open({ kind: "history-entry", entry: item })}
-          >
-            <Icon name="edit" />
-          </button>
-        </article>
-      ))}
+          </article>
+        );
+      })}
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import { preloadRecipeDialog } from "../dialog-loaders";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback } from "../feedback";
 import type { Recipe } from "../types";
 import { missingIngredients, relativeDate } from "../utils";
-import { matchDishStyle } from "../dish-icon";
-import { DishMark } from "../components/DishMark";
+import { RecipeArt } from "../components/RecipeArt";
+import { SavedRecipeRating } from "../components/StarRating";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
 import { AsyncButton, EmptyState, PageHeader } from "../components/Controls";
@@ -14,21 +14,21 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
   const { state, actions } = useKitchen();
   const { notify } = useFeedback();
   const inMenu = data.todayMenu.includes(recipe.id);
-  const { kind, tone } = matchDishStyle(recipe);
   const missing = missingIngredients(recipe, data.inventory).length;
+  const titleId = useId();
   return (
     <article className={`recipe-card${inMenu ? " in-menu" : ""}`}>
-      <h3 className="card-name">
-        <DishMark kind={kind} tone={tone} />
-        <button
-          type="button"
-          className="recipe-card-open"
-          onPointerEnter={preloadRecipeDialog}
-          onFocus={preloadRecipeDialog}
-          onClick={() => actions.open({ kind: "recipe", id: recipe.id })}
-        >
-          {recipe.name}
-        </button>
+      <RecipeArt recipe={recipe} />
+      <button
+        type="button"
+        className="recipe-card-open"
+        aria-labelledby={titleId}
+        onPointerEnter={preloadRecipeDialog}
+        onFocus={preloadRecipeDialog}
+        onClick={() => actions.open({ kind: "recipe", id: recipe.id })}
+      />
+      <h3 id={titleId} className="card-name">
+        {recipe.name}
       </h3>
       <div className="card-tags">
         {recipe.tags.map((tag) => (
@@ -53,20 +53,8 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
           {missing ? `还差 ${missing} 样` : "食材都有"}
         </span>
       </div>
-      <div className="card-meta">
-        <span
-          className="card-rating"
-          role="img"
-          aria-label={`评分 ${recipe.rating} 分，满分 5 分`}
-        >
-          {[0, 1, 2, 3, 4].map((index) => (
-            <Icon
-              key={index}
-              name={index < recipe.rating ? "star" : "starEmpty"}
-              className={index < recipe.rating ? "star" : "star-empty"}
-            />
-          ))}
-        </span>
+      <div className="card-meta card-rating-meta">
+        <SavedRecipeRating recipeId={recipe.id} value={recipe.rating} />
         <span>
           {recipe.cookedDates.length
             ? `做过 ${recipe.cookedDates.length} 次 · ${relativeDate(recipe.cookedDates.at(-1))}`

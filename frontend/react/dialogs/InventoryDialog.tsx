@@ -139,7 +139,12 @@ export default function InventoryDialog({
             />
           </div>
           <div className="form-group">
-            <label htmlFor="inventory-category">分类</label>
+            <div className="form-label-row">
+              <label htmlFor="inventory-category">分类</label>
+              <span className="inventory-defaults-hint" role="status">
+                {inference ? "已按食材自动匹配分类与单位" : ""}
+              </span>
+            </div>
             <Select
               id="inventory-category"
               label="分类"
@@ -148,11 +153,6 @@ export default function InventoryDialog({
               onChange={(value) => update("category", value)}
               disabled={busy}
             />
-            {inference ? (
-              <p className="inventory-defaults-hint" role="status">
-                已按食材自动匹配分类与单位
-              </p>
-            ) : null}
           </div>
           <div className="form-row">
             <div className="form-group">

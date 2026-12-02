@@ -2,14 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { safeParseJSON, validateAiRecipe } from "../../ai-recipe.js";
 import { useData, useKitchen } from "../data";
 import { errorMessage, useFeedback } from "../feedback";
-import type { RecipeDraft } from "../types";
+import type { RecipeDraft, RecipePhoto } from "../types";
 import { presetTags, relativeDate } from "../utils";
 import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
+import { RecipePhotoFrame } from "../components/RecipePhotos";
+import { recipeRatingPath, StarRating } from "../components/StarRating";
+import {
+  recipePhotoLimit,
+  recipePhotos,
+  recipePhotosPath,
+  uploadRecipePhoto,
+} from "../recipe-photos";
+import { compressRecipeImage } from "../image-compress";
 import { ErrorNotice } from "../components/Controls";
 export default function RecipeDialog({ id }: { id?: string }) {
   const data = useData();
-  const { actions } = useKitchen();
+  const { actions, state } = useKitchen();
   const { confirm, notify } = useFeedback();
   const recipe = data.recipes.find((recipe) => recipe.id === id);
   const [mode, setMode] = useState<"view" | "edit">(id ? "view" : "edit");
@@ -27,6 +36,7 @@ export default function RecipeDialog({ id }: { id?: string }) {
           notes: recipe.notes,
           source: recipe.source,
           rating: recipe.rating,
+          images: recipePhotos(recipe),
         }
       : {
           name: "",
@@ -36,6 +46,7 @@ export default function RecipeDialog({ id }: { id?: string }) {
           notes: "",
           source: "manual",
           rating: 0,
+          images: [],
         },
   );
   const [tagText, setTagText] = useState(() => draft.tags.join(", "));
@@ -44,6 +55,11 @@ export default function RecipeDialog({ id }: { id?: string }) {
   const [error, setError] = useState("");
   const [instruction, setInstruction] = useState("");
   const [progress, setProgress] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [publishedRating, setPublishedRating] = useState<number>();
+  const [publishedPhotos, setPublishedPhotos] = useState<RecipePhoto[]>();
+  const [activePhoto, setActivePhoto] = useState<string>();
+  const photos = publishedPhotos ?? recipePhotos(recipe);
   const aiAbort = useRef<AbortController | null>(null);
   const lock = useRef(false);
   useEffect(() => () => aiAbort.current?.abort(), []);
@@ -87,6 +103,57 @@ export default function RecipeDialog({ id }: { id?: string }) {
       setBusy(false);
     }
   }
+  function uploadImage(file: File) {
+    void run(async () => {
+      setUploading(true);
+      try {
+        const compressed = await compressRecipeImage(file);
+        const uploaded = await uploadRecipePhoto(compressed);
+        if (mode === "view" && id) {
+          const result = await actions.write<{ images: RecipePhoto[] }>(
+            recipePhotosPath(id),
+            "POST",
+            { imageId: uploaded.id },
+          );
+          setPublishedPhotos(result.images);
+        } else {
+          update({
+            images: [
+              {
+                id: uploaded.id,
+                url: uploaded.url,
+                uploadedAt: uploaded.uploadedAt,
+              },
+              ...recipePhotos(draft),
+            ].slice(0, recipePhotoLimit),
+          });
+        }
+        setActivePhoto(uploaded.id);
+        notify(
+          `照片已上传，已压缩至 ${Math.ceil(uploaded.size / 1024)} KB`,
+          "success",
+        );
+      } finally {
+        setUploading(false);
+      }
+    });
+  }
+  function removePhoto(photoId: string) {
+    if (mode === "edit") {
+      update({
+        images: recipePhotos(draft).filter(({ id }) => id !== photoId),
+      });
+      return;
+    }
+    if (!id) return;
+    void run(async () => {
+      const result = await actions.write<{ images: RecipePhoto[] }>(
+        `${recipePhotosPath(id)}/${encodeURIComponent(photoId)}`,
+        "DELETE",
+      );
+      setPublishedPhotos(result.images);
+    });
+  }
   async function save() {
     await run(async () => {
       const ingredients = draft.ingredients
@@ -102,6 +169,7 @@ export default function RecipeDialog({ id }: { id?: string }) {
         id ? "PUT" : "POST",
         {
           ...draft,
+          imageIds: recipePhotos(draft).map(({ id }) => id),
           name: draft.name.trim(),
           tags: [
             ...new Set(
@@ -166,13 +234,14 @@ export default function RecipeDialog({ id }: { id?: string }) {
         return;
       aiAbort.current = new AbortController();
       setProgress(0);
+      const { imageId, imageUrl, images, ...recipeContent } = draft;
       const content = await actions.stream(
         `/api/ai/${kind === "generate" ? "generate-recipe" : "modify-recipe"}`,
         kind === "generate"
           ? { dishName: draft.name.trim() }
           : {
               recipe: {
-                ...draft,
+                ...recipeContent,
                 tags: [
                   ...new Set(
                     tagText
@@ -188,7 +257,11 @@ export default function RecipeDialog({ id }: { id?: string }) {
         (partial) => setProgress(partial.length),
       );
       const result = validateAiRecipe(safeParseJSON(content));
-      update({ ...result, source: kind === "generate" ? "ai" : draft.source });
+      update({
+        ...result,
+        images,
+        source: kind === "generate" ? "ai" : draft.source,
+      });
       setTagText(result.tags.join(", "));
       notify("AI 已帮你填好，看看合不合口味再保存", "success");
     });
@@ -216,7 +289,14 @@ export default function RecipeDialog({ id }: { id?: string }) {
             <button
               className="btn btn-primary"
               disabled={busy}
-              onClick={() => setMode("edit")}
+              onClick={() => {
+                setDraft((previous) => ({
+                  ...previous,
+                  images: photos,
+                  rating: publishedRating ?? recipe?.rating ?? previous.rating,
+                }));
+                setMode("edit");
+              }}
             >
               <Icon name="edit" />
               编辑菜谱
@@ -246,6 +326,17 @@ export default function RecipeDialog({ id }: { id?: string }) {
     >
       {mode === "view" && recipe ? (
         <div className="recipe-viewer">
+          <RecipePhotoFrame
+            photos={photos}
+            activeId={activePhoto}
+            name={recipe.name}
+            inputId="recipe-view-photo-file"
+            uploading={uploading}
+            disabled={busy}
+            onPick={uploadImage}
+            onSelect={setActivePhoto}
+            onRemove={removePhoto}
+          />
           <div className="viewer-head">
             <h3 className="viewer-title">{recipe.name}</h3>
             <div className="viewer-tags">
@@ -256,18 +347,20 @@ export default function RecipeDialog({ id }: { id?: string }) {
               ))}
             </div>
             <div className="viewer-meta">
-              <span
-                className="viewer-rating"
-                role="img"
-                aria-label={`评分 ${recipe.rating} 分，满分 5 分`}
-              >
-                {[0, 1, 2, 3, 4].map((index) => (
-                  <Icon
-                    key={index}
-                    name={index < recipe.rating ? "star" : "starEmpty"}
-                  />
-                ))}
-              </span>
+              <StarRating
+                value={publishedRating ?? recipe.rating}
+                disabled={busy || state.scopeInvalid}
+                onChange={(rating) =>
+                  void run(async () => {
+                    const saved = await actions.write<{ rating: number }>(
+                      recipeRatingPath(recipe.id),
+                      "PATCH",
+                      { rating },
+                    );
+                    setPublishedRating(saved.rating);
+                  })
+                }
+              />
               <span className="viewer-stat">
                 <Icon name="cook" />
                 已做 {recipe.cookedDates.length} 次
@@ -382,6 +475,20 @@ export default function RecipeDialog({ id }: { id?: string }) {
           >
             <fieldset disabled={busy} className="form-fields">
               <div className="form-group">
+                <label htmlFor="recipe-image-file">菜品图片</label>
+                <RecipePhotoFrame
+                  photos={recipePhotos(draft)}
+                  activeId={activePhoto}
+                  name={draft.name}
+                  inputId="recipe-image-file"
+                  uploading={uploading}
+                  disabled={busy}
+                  onPick={uploadImage}
+                  onSelect={setActivePhoto}
+                  onRemove={removePhoto}
+                />
+              </div>
+              <div className="form-group">
                 <label htmlFor="recipe-name">菜名</label>
                 <input
                   id="recipe-name"
@@ -429,29 +536,11 @@ export default function RecipeDialog({ id }: { id?: string }) {
               </div>
               <div className="form-group">
                 <label>评分</label>
-                <div
-                  className="recipe-rating"
-                  role="group"
-                  aria-label="菜谱评分"
-                >
-                  {[1, 2, 3, 4, 5].map((value) => (
-                    <button
-                      type="button"
-                      className={value <= draft.rating ? "star" : "star-empty"}
-                      key={value}
-                      aria-label={`${value} 分`}
-                      aria-pressed={value === draft.rating}
-                      onClick={() =>
-                        update({ rating: value === draft.rating ? 0 : value })
-                      }
-                    >
-                      <Icon
-                        name={value <= draft.rating ? "star" : "starEmpty"}
-                        className="icon-lg"
-                      />
-                    </button>
-                  ))}
-                </div>
+                <StarRating
+                  value={draft.rating}
+                  disabled={busy}
+                  onChange={(rating) => update({ rating })}
+                />
               </div>
               <div className="form-group">
                 <label>食材</label>

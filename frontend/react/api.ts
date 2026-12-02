@@ -31,11 +31,17 @@ export async function apiResponse(path: string, options: RequestOptions = {}) {
   const headers = new Headers(options.headers);
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (body !== undefined) headers.set("Content-Type", "application/json");
+  const multipart = body instanceof FormData;
+  if (body !== undefined && !multipart)
+    headers.set("Content-Type", "application/json");
   const response = await fetch(path, {
     ...rest,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: multipart
+      ? body
+      : body === undefined
+        ? undefined
+        : JSON.stringify(body),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));

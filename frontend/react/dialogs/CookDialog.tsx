@@ -10,8 +10,12 @@ import {
 } from "../cooking";
 import { Select } from "../components/Select";
 import { Modal } from "../components/Modal";
+import { Icon } from "../components/Icon";
 import { ErrorNotice } from "../components/Controls";
 import { DelayedFallback } from "../components/DelayedFallback";
+import { RecipePhotoPicker } from "../components/RecipePhotos";
+import { compressRecipeImage } from "../image-compress";
+import { recipePhotosPath, uploadRecipePhoto } from "../recipe-photos";
 export default function CookDialog({
   selection,
 }: {
@@ -31,6 +35,15 @@ export default function CookDialog({
     initialPlan ? cookDrafts(initialPlan.items) : {},
   );
   const [notes, setNotes] = useState("");
+  const [photo, setPhoto] = useState<{ blob: Blob; preview: string }>();
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  useEffect(
+    () => () => {
+      if (photo) URL.revokeObjectURL(photo.preview);
+    },
+    [photo],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needsPreview, setNeedsPreview] = useState(false);
@@ -126,6 +139,20 @@ export default function CookDialog({
       notify("已记住单位换算", "success");
     });
   }
+  function preparePhoto(file: File) {
+    void run(async () => {
+      setCompressingPhoto(true);
+      setPhotoError("");
+      try {
+        const blob = await compressRecipeImage(file);
+        setPhoto({ blob, preview: URL.createObjectURL(blob) });
+      } catch (error) {
+        setPhotoError(errorMessage(error));
+      } finally {
+        setCompressingPhoto(false);
+      }
+    });
+  }
   async function submit() {
     await run(async () => {
       if (!plan || needsPreview || state.scopeInvalid) return;
@@ -140,8 +167,21 @@ export default function CookDialog({
       } catch (error) {
         throw new Error(`做菜记录保存失败：${errorMessage(error)}`);
       }
+      let photoFailed = false;
+      if (selection.kind === "single" && photo) {
+        try {
+          const uploaded = await uploadRecipePhoto(photo.blob);
+          await actions.write(recipePhotosPath(selection.recipeId), "POST", {
+            imageId: uploaded.id,
+          });
+        } catch {
+          photoFailed = true;
+        }
+      }
       actions.close();
-      notify("这顿饭已记下，库存已更新", "success");
+      if (photoFailed)
+        notify("下厨记录已保存，照片上传失败。可在菜谱详情重试。", "error");
+      else notify("这顿饭已记下，库存已更新", "success");
     });
   }
   const matched =
@@ -198,7 +238,7 @@ export default function CookDialog({
                 ? "处理中…"
                 : selection.kind === "menu"
                   ? "确认全部做完"
-                  : "确认做完"}
+                  : "记下这次下厨"}
             </button>
           </div>
         </>
@@ -235,7 +275,7 @@ export default function CookDialog({
         </p>
       ) : null}
       {plan ? (
-        <fieldset className="form-fields" disabled={busy}>
+        <fieldset className="form-fields cook-fields" disabled={busy}>
           <div className="done-list">
             {matched.map((item) => (
               <CookRow
@@ -253,24 +293,78 @@ export default function CookDialog({
               />
             ))}
             {!matched.length ? (
-              <p>这次没有需要扣减的库存，直接确认记下这顿饭就行。</p>
+              <p className="cook-empty-deductions">
+                这次没有需要扣减的库存，直接确认记下这顿饭就行。
+              </p>
             ) : null}
           </div>
-          <details className="cook-notes">
-            <summary>
-              记两句下厨心得 <span>可选</span>
-            </summary>
-            <label className="done-cook-notes">
-              <span className="sr-only">这次做菜的备注</span>
-              <textarea
-                rows={3}
-                maxLength={1000}
-                placeholder="比如：盐放少了一点、下次多炖五分钟…"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-              />
-            </label>
-          </details>
+          <div className="cook-extras">
+            <details className="cook-notes">
+              <summary className="cook-extra-row">
+                <CookExtraLabel icon="edit">下厨心得</CookExtraLabel>
+                <span className="btn btn-sm cook-notes-toggle">
+                  <span>填写</span>
+                  <span>收起</span>
+                </span>
+              </summary>
+              <label className="done-cook-notes">
+                <span className="sr-only">这次做菜的备注</span>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="比如：盐放少了一点、下次多炖五分钟…"
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                />
+              </label>
+            </details>
+            {selection.kind === "single" ? (
+              <div className="cook-photo-entry">
+                <div className="cook-extra-row">
+                  <CookExtraLabel icon="camera">成品照片</CookExtraLabel>
+                  <RecipePhotoPicker
+                    id="cook-photo-file"
+                    label={
+                      compressingPhoto
+                        ? "压缩中…"
+                        : photo
+                          ? "更换照片"
+                          : "选择照片"
+                    }
+                    disabled={busy}
+                    onPick={preparePhoto}
+                  />
+                </div>
+                {photoError ? (
+                  <p className="cook-photo-error" role="alert">
+                    {photoError}
+                  </p>
+                ) : null}
+                {photo ? (
+                  <div className="recipe-image-controls">
+                    <img
+                      className="recipe-image-thumb"
+                      src={photo.preview}
+                      alt="待上传的成品照"
+                    />
+                    <span className="recipe-image-status">
+                      已压缩至 {Math.ceil(photo.blob.size / 1024)} KB
+                    </span>
+                    <button
+                      className="btn btn-sm"
+                      type="button"
+                      onClick={() => {
+                        setPhoto(undefined);
+                        setPhotoError("");
+                      }}
+                    >
+                      移除照片
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </fieldset>
       ) : !error ? (
         <DelayedFallback>
@@ -300,6 +394,22 @@ export default function CookDialog({
     </Modal>
   );
 }
+function CookExtraLabel({
+  icon,
+  children,
+}: {
+  icon: "edit" | "camera";
+  children: string;
+}) {
+  return (
+    <span className="cook-extra-label">
+      <Icon name={icon} />
+      <span>{children}</span>
+      <small>可选</small>
+    </span>
+  );
+}
+
 function CookRow({
   item,
   draft,

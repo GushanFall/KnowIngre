@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback, errorMessage } from "../feedback";
 import type { CookPlan, Recipe, Tab } from "../types";
-import { matchDishStyle } from "../dish-icon";
 import { relativeDate } from "../utils";
 import {
   shoppingItems,
@@ -16,7 +15,7 @@ import { shoppingImage } from "../shopping-image";
 import { copyText } from "../download";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
-import { DishMark } from "../components/DishMark";
+import { RecipeArt } from "../components/RecipeArt";
 import { AsyncButton, EmptyState, ErrorNotice } from "../components/Controls";
 const greetings = [
   "今天想吃点什么？从喜欢的味道开始。",
@@ -294,11 +293,10 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
 
 function MealPlate({ recipe }: { recipe: Recipe }) {
   const { actions } = useKitchen();
-  const { kind, tone } = matchDishStyle(recipe);
   const tags = [...new Set(recipe.tags)].slice(0, 2);
   return (
     <article className="meal-plate">
-      <DishMark kind={kind} tone={tone} />
+      <RecipeArt recipe={recipe} />
       <div className="dish-copy">
         <h3>
           <button
@@ -323,27 +321,30 @@ function MealPlate({ recipe }: { recipe: Recipe }) {
           {relativeDate(recipe.cookedDates.at(-1))}
         </p>
       </div>
-      <button
-        type="button"
-        className="btn btn-sm dish-cook"
-        aria-label={`做完了：${recipe.name}`}
-        onClick={() =>
-          actions.open({
-            kind: "cook",
-            selection: { kind: "single", recipeId: recipe.id },
-          })
-        }
-      >
-        <Icon name="cook" />
-        做完了
-      </button>
-      <AsyncButton
-        className="dish-remove"
-        aria-label={`将${recipe.name}移出菜单`}
-        onClick={() => actions.write(`/api/menu/${recipe.id}`, "DELETE")}
-      >
-        <Icon name="xmark" />
-      </AsyncButton>
+      <div className="dish-footer">
+        <button
+          type="button"
+          className="btn btn-sm dish-cook"
+          aria-label={`做完了：${recipe.name}`}
+          onClick={() =>
+            actions.open({
+              kind: "cook",
+              selection: { kind: "single", recipeId: recipe.id },
+            })
+          }
+        >
+          <Icon name="cook" />
+          做完了
+        </button>
+        <AsyncButton
+          className="btn btn-sm dish-remove"
+          aria-label={`将${recipe.name}移出菜单`}
+          onClick={() => actions.write(`/api/menu/${recipe.id}`, "DELETE")}
+        >
+          <Icon name="xmark" />
+          移出
+        </AsyncButton>
+      </div>
     </article>
   );
 }

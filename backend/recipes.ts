@@ -1,3 +1,5 @@
+import { maxRecipeImages, normalizeRecipeImageIds, recipeImageIdPattern } from "./recipe-images";
+
 type RecipePayload = {
   name: string;
   tags: string[];
@@ -7,6 +9,8 @@ type RecipePayload = {
   source: string;
   rating: number;
   cookedDates: string[];
+  imageId?: string;
+  imageIds?: string[];
 };
 
 export function validateRecipePayload(raw: any): { value?: RecipePayload; error?: string } {
@@ -56,6 +60,18 @@ export function validateRecipePayload(raw: any): { value?: RecipePayload; error?
   if (!Array.isArray(rawCookedDates) || rawCookedDates.length > 10000) return { error: "烹饪日期格式不正确" };
   const cookedDates = rawCookedDates.filter((date: any) => typeof date === "string" && !Number.isNaN(new Date(date).getTime()));
 
-  return { value: { name, tags, ingredients, steps, notes, source, rating, cookedDates } };
+  const imageId = raw.imageId;
+  if (imageId !== undefined &&
+    (typeof imageId !== "string" || (imageId !== "" && !recipeImageIdPattern.test(imageId)))) {
+    return { error: "菜品图片 ID 无效" };
+  }
+
+  const rawImageIds = raw.imageIds;
+  if (rawImageIds !== undefined && (!Array.isArray(rawImageIds) ||
+    rawImageIds.length > maxRecipeImages ||
+    rawImageIds.some(id => typeof id !== "string" || !recipeImageIdPattern.test(id)))) {
+    return { error: "菜品照片最多保留 3 张，并且需要有效的图片 ID" };
+  }
+  return { value: { name, tags, ingredients, steps, notes, source, rating, cookedDates, imageId, imageIds: rawImageIds === undefined ? undefined : normalizeRecipeImageIds(rawImageIds) } };
 }
 

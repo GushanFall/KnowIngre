@@ -8,6 +8,8 @@ db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
 // Migration: add is_admin and family columns
 try { db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN family_id TEXT"); } catch {}
+try { db.exec("ALTER TABLE recipes ADD COLUMN image_id TEXT DEFAULT ''"); } catch {}
+try { db.exec("ALTER TABLE recipes ADD COLUMN image_ids TEXT DEFAULT '[]'"); } catch {}
 try { db.exec("ALTER TABLE inventory ADD COLUMN family_id TEXT"); } catch {}
 try { db.exec("ALTER TABLE inventory ADD COLUMN version INTEGER DEFAULT 1"); } catch {}
 try { db.exec("ALTER TABLE today_menu ADD COLUMN family_id TEXT"); } catch {}
@@ -30,6 +32,13 @@ db.exec(`
     last_used_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_invite_codes_created ON invite_codes(created_at DESC);
+  CREATE TABLE IF NOT EXISTS recipe_images (
+    id TEXT PRIMARY KEY,
+    mime TEXT NOT NULL,
+    data BLOB NOT NULL,
+    size INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
   CREATE TABLE IF NOT EXISTS recipes (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -42,9 +51,14 @@ db.exec(`
     source TEXT DEFAULT 'manual',
     rating INTEGER DEFAULT 0,
     cooked_dates TEXT DEFAULT '[]',
+    image_id TEXT DEFAULT '',
+    image_ids TEXT DEFAULT '[]',
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
   );
+  UPDATE recipes SET image_ids = json_array(image_id)
+    WHERE image_id <> '' AND (image_ids = '[]' OR image_ids IS NULL);
+  CREATE INDEX IF NOT EXISTS idx_recipes_image_id ON recipes(image_id) WHERE image_id <> '';
   CREATE TABLE IF NOT EXISTS inventory (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,

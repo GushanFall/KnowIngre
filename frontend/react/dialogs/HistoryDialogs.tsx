@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { errorMessage, useFeedback } from "../feedback";
 import type { HistoryEntry } from "../types";
@@ -179,6 +179,13 @@ export function HistoryRecordsDialog() {
   const [draft, setDraft] = useState<HistoryDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const recordsScroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = recordsScroller.current;
+    if (scroller) scroller.scrollTop = 0;
+    const body = scroller?.parentElement;
+    if (body) body.scrollTop = 0;
+  }, [applied, page, size, sort]);
   async function mayDiscard() {
     if (saving) return false;
     if (
@@ -258,261 +265,268 @@ export function HistoryRecordsDialog() {
       className="history-records-overlay"
       contentClassName="history-records-modal"
     >
-      <form
-        className="history-records-filters"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (filters.from && filters.to && filters.from > filters.to) {
-            setError("开始日期不能晚于结束日期");
-            return;
-          }
-          void leaveEdit(() => {
-            setApplied({ ...filters });
-            setPage(1);
-          });
-        }}
-      >
-        <label className="history-records-search">
-          <span>搜索菜名、备注或成员</span>
-          <input
-            value={filters.query}
-            maxLength={100}
-            onChange={(event) =>
-              setFilters((previous) => ({
-                ...previous,
-                query: event.target.value,
-              }))
+      <div className="history-records-sticky">
+        <form
+          className="history-records-filters"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (filters.from && filters.to && filters.from > filters.to) {
+              setError("开始日期不能晚于结束日期");
+              return;
             }
-          />
-        </label>
-        <div className="history-records-date">
-          <label htmlFor="history-filter-start">开始日期</label>
-          <DatePicker
-            id="history-filter-start"
-            value={filters.from}
-            onChange={(from) =>
-              setFilters((previous) => ({ ...previous, from }))
-            }
-          />
-        </div>
-        <div className="history-records-date">
-          <label htmlFor="history-filter-end">结束日期</label>
-          <DatePicker
-            id="history-filter-end"
-            value={filters.to}
-            onChange={(to) => setFilters((previous) => ({ ...previous, to }))}
-          />
-        </div>
-        <div className="history-records-filter-actions">
-          <button className="btn btn-primary" type="submit">
-            筛选
-          </button>
-          <button
-            className="btn"
-            type="button"
-            onClick={() => {
-              const empty = { query: "", from: "", to: "" };
-              void leaveEdit(() => {
-                setFilters(empty);
-                setApplied(empty);
-                setPage(1);
-              });
-            }}
-          >
-            重置
-          </button>
-        </div>
-      </form>
-      <div className="history-records-view-options">
-        <span role="status">
-          {loading ? "正在加载…" : `共 ${result?.total || 0} 条记录`}
-        </span>
-        <div className="history-records-tools">
-          <div className="history-records-setting">
-            <label htmlFor="history-records-sort">排序</label>
-            <Select
-              compact
-              id="history-records-sort"
-              label="排序"
-              value={sort}
-              options={[
-                { value: "newest", label: "最新在前" },
-                { value: "oldest", label: "最早在前" },
-                { value: "name", label: "按菜名" },
-              ]}
-              onChange={(value) =>
-                void leaveEdit(() => {
-                  setSort(value);
-                  setPage(1);
-                })
+            void leaveEdit(() => {
+              setApplied({ ...filters });
+              setPage(1);
+            });
+          }}
+        >
+          <label className="history-records-search">
+            <span>搜索菜名、备注或成员</span>
+            <input
+              value={filters.query}
+              maxLength={100}
+              onChange={(event) =>
+                setFilters((previous) => ({
+                  ...previous,
+                  query: event.target.value,
+                }))
+              }
+            />
+          </label>
+          <div className="history-records-date">
+            <label htmlFor="history-filter-start">开始日期</label>
+            <DatePicker
+              id="history-filter-start"
+              value={filters.from}
+              onChange={(from) =>
+                setFilters((previous) => ({ ...previous, from }))
               }
             />
           </div>
-          <div className="history-records-setting">
-            <label htmlFor="history-records-size">每页</label>
-            <Select
-              compact
-              id="history-records-size"
-              label="每页条数"
-              value={String(size)}
-              options={[10, 20, 50].map((value) => ({
-                value: String(value),
-                label: String(value),
-              }))}
-              onChange={(value) =>
-                void leaveEdit(() => {
-                  setSize(Number(value));
-                  setPage(1);
-                })
-              }
+          <div className="history-records-date">
+            <label htmlFor="history-filter-end">结束日期</label>
+            <DatePicker
+              id="history-filter-end"
+              value={filters.to}
+              onChange={(to) => setFilters((previous) => ({ ...previous, to }))}
             />
           </div>
-          <button
-            className="btn btn-sm"
-            onClick={() =>
-              void leaveEdit(() => actions.open({ kind: "history-entry" }))
-            }
-          >
-            + 补记
-          </button>
+          <div className="history-records-filter-actions">
+            <button className="btn btn-primary" type="submit">
+              筛选
+            </button>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                const empty = { query: "", from: "", to: "" };
+                void leaveEdit(() => {
+                  setFilters(empty);
+                  setApplied(empty);
+                  setPage(1);
+                });
+              }}
+            >
+              重置
+            </button>
+          </div>
+        </form>
+        <div className="history-records-view-options">
+          <span role="status">
+            {loading ? "正在加载…" : `共 ${result?.total || 0} 条记录`}
+          </span>
+          <div className="history-records-tools">
+            <div className="history-records-setting">
+              <label htmlFor="history-records-sort">排序</label>
+              <Select
+                compact
+                id="history-records-sort"
+                label="排序"
+                value={sort}
+                options={[
+                  { value: "newest", label: "最新在前" },
+                  { value: "oldest", label: "最早在前" },
+                  { value: "name", label: "按菜名" },
+                ]}
+                onChange={(value) =>
+                  void leaveEdit(() => {
+                    setSort(value);
+                    setPage(1);
+                  })
+                }
+              />
+            </div>
+            <div className="history-records-setting">
+              <label htmlFor="history-records-size">每页</label>
+              <Select
+                compact
+                id="history-records-size"
+                label="每页条数"
+                value={String(size)}
+                options={[10, 20, 50].map((value) => ({
+                  value: String(value),
+                  label: String(value),
+                }))}
+                onChange={(value) =>
+                  void leaveEdit(() => {
+                    setSize(Number(value));
+                    setPage(1);
+                  })
+                }
+              />
+            </div>
+            <button
+              className="btn btn-sm"
+              onClick={() =>
+                void leaveEdit(() => actions.open({ kind: "history-entry" }))
+              }
+            >
+              + 补记
+            </button>
+          </div>
         </div>
+        {error ? (
+          <ErrorNotice message={error}>
+            <button
+              className="btn"
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              重新加载
+            </button>
+          </ErrorNotice>
+        ) : null}
       </div>
-      {error ? (
-        <ErrorNotice message={error}>
-          <button
-            className="btn"
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            重新加载
-          </button>
-        </ErrorNotice>
-      ) : null}
-      <div className="history-records-list" aria-busy={loading}>
-        {result?.items.map((item) => {
-          const { kind, tone } = matchDishStyle({
-            name: item.recipeName,
-            tags: item.recipeTags,
-          });
-          const time = localDateTime(item.cookedAt);
-          const notes = item.notes.trim();
-          return (
-            <article className="history-record-row" key={item.id}>
-              <div className="history-record-summary">
-                <DishMark kind={kind} tone={tone} />
-                <div className="history-record-main">
-                  <strong title={item.recipeName}>{item.recipeName}</strong>
-                  <div className="history-record-badges">
-                    <span title={item.username || undefined}>
-                      {item.username || "历史记录"}
-                    </span>
-                    {[...new Set(item.recipeTags)].slice(0, 2).map((tag) => (
-                      <span key={tag} title={tag}>
-                        {tag}
+      <div className="history-records-scroll" ref={recordsScroller}>
+        <div className="history-records-list" aria-busy={loading}>
+          {result?.items.map((item) => {
+            const { kind, tone } = matchDishStyle({
+              name: item.recipeName,
+              tags: item.recipeTags,
+            });
+            const time = localDateTime(item.cookedAt);
+            const notes = item.notes.trim();
+            return (
+              <article className="history-record-row" key={item.id}>
+                <div className="history-record-summary">
+                  <DishMark kind={kind} tone={tone} />
+                  <div className="history-record-main">
+                    <strong title={item.recipeName}>{item.recipeName}</strong>
+                    <div className="history-record-badges">
+                      <span title={item.username || undefined}>
+                        {item.username || "历史记录"}
                       </span>
-                    ))}
+                      {[...new Set(item.recipeTags)].slice(0, 2).map((tag) => (
+                        <span key={tag} title={tag}>
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-              {notes ? (
-                <p className="history-record-note" title={notes}>
-                  <span>{notes}</span>
-                </p>
-              ) : null}
-              <div className="history-record-tools">
-                <time className="history-record-date" dateTime={item.cookedAt}>
-                  {time.replaceAll("-", "/").replace("T", " ")}
-                </time>
-                <div className="history-record-actions">
-                  <button
-                    className="btn-icon history-record-edit-button"
-                    aria-label={`编辑${item.recipeName}的时间和备注`}
-                    onClick={() =>
-                      void leaveEdit(() => {
-                        if (draft?.entry.id !== item.id) {
-                          setDraft({
-                            entry: item,
-                            time: localDateTime(item.cookedAt),
-                            notes: item.notes,
-                          });
-                        }
-                      })
-                    }
+                {notes ? (
+                  <p className="history-record-note" title={notes}>
+                    {notes}
+                  </p>
+                ) : null}
+                <div className="history-record-tools">
+                  <time
+                    className="history-record-date"
+                    dateTime={item.cookedAt}
                   >
-                    <Icon name="edit" />
-                  </button>
-                  <AsyncButton
-                    className="btn-icon history-record-delete"
-                    aria-label={`删除${item.recipeName}的记录`}
-                    onClick={async () => {
-                      if (!(await mayDiscard())) return;
-                      if (
-                        await confirm({
-                          title: "删除做菜记录",
-                          message:
-                            "删除后不会恢复当时扣掉的库存，对应菜谱里的这次做菜日期也会一并去掉。",
-                          confirmText: "删除",
+                    {time.replaceAll("-", "/").replace("T", " ")}
+                  </time>
+                  <div className="history-record-actions">
+                    <button
+                      className="history-icon-button history-record-edit-button"
+                      aria-label={`编辑${item.recipeName}的时间和备注`}
+                      onClick={() =>
+                        void leaveEdit(() => {
+                          if (draft?.entry.id !== item.id) {
+                            setDraft({
+                              entry: item,
+                              time: localDateTime(item.cookedAt),
+                              notes: item.notes,
+                            });
+                          }
                         })
-                      ) {
-                        setSaving(true);
-                        try {
-                          await actions.write(
-                            `/api/history/${item.id}`,
-                            "DELETE",
-                          );
-                          setDraft(null);
-                          setSaveError("");
-                          setRevision((value) => value + 1);
-                        } finally {
-                          setSaving(false);
-                        }
                       }
-                    }}
-                  >
-                    <Icon name="trash" />
-                  </AsyncButton>
+                    >
+                      <Icon name="edit" />
+                    </button>
+                    <AsyncButton
+                      className="history-icon-button history-record-delete"
+                      aria-label={`删除${item.recipeName}的记录`}
+                      onClick={async () => {
+                        if (!(await mayDiscard())) return;
+                        if (
+                          await confirm({
+                            title: "删除做菜记录",
+                            message:
+                              "删除后不会恢复当时扣掉的库存，对应菜谱里的这次做菜日期也会一并去掉。",
+                            confirmText: "删除",
+                          })
+                        ) {
+                          setSaving(true);
+                          try {
+                            await actions.write(
+                              `/api/history/${item.id}`,
+                              "DELETE",
+                            );
+                            setDraft(null);
+                            setSaveError("");
+                            setRevision((value) => value + 1);
+                          } finally {
+                            setSaving(false);
+                          }
+                        }
+                      }}
+                    >
+                      <Icon name="trash" />
+                    </AsyncButton>
+                  </div>
                 </div>
-              </div>
-              {draft?.entry.id === item.id ? (
-                <HistoryEditForm
-                  draft={draft}
-                  busy={saving}
-                  error={saveError}
-                  onChange={setDraft}
-                  onSave={() => void save(draft)}
-                  onCancel={() => void leaveEdit()}
-                />
-              ) : null}
-            </article>
-          );
-        })}
-      </div>
-      {!loading && !error && result && !result.items.length ? (
-        <EmptyState
-          title="没有找到记录"
-          description="可以调整搜索词或日期范围再试试。"
-        />
-      ) : null}
-      {result ? (
-        <div className="history-records-pagination">
-          <button
-            className="btn"
-            disabled={loading || result.page <= 1}
-            onClick={() => void leaveEdit(() => setPage(result.page - 1))}
-          >
-            上一页
-          </button>
-          <span>
-            第 {result.page} / {result.totalPages} 页
-          </span>
-          <button
-            className="btn"
-            disabled={loading || result.page >= result.totalPages}
-            onClick={() => void leaveEdit(() => setPage(result.page + 1))}
-          >
-            下一页
-          </button>
+                {draft?.entry.id === item.id ? (
+                  <HistoryEditForm
+                    draft={draft}
+                    busy={saving}
+                    error={saveError}
+                    onChange={setDraft}
+                    onSave={() => void save(draft)}
+                    onCancel={() => void leaveEdit()}
+                  />
+                ) : null}
+              </article>
+            );
+          })}
         </div>
-      ) : null}
+        {!loading && !error && result && !result.items.length ? (
+          <EmptyState
+            title="没有找到记录"
+            description="可以调整搜索词或日期范围再试试。"
+          />
+        ) : null}
+        {result ? (
+          <div className="history-records-pagination">
+            <button
+              className="btn"
+              disabled={loading || result.page <= 1}
+              onClick={() => void leaveEdit(() => setPage(result.page - 1))}
+            >
+              上一页
+            </button>
+            <span>
+              第 {result.page} / {result.totalPages} 页
+            </span>
+            <button
+              className="btn"
+              disabled={loading || result.page >= result.totalPages}
+              onClick={() => void leaveEdit(() => setPage(result.page + 1))}
+            >
+              下一页
+            </button>
+          </div>
+        ) : null}
+      </div>
     </Modal>
   );
 }
