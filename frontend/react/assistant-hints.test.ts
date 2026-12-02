@@ -25,6 +25,8 @@ const recipe = (name: string, fields: Partial<Recipe> = {}): Recipe => ({
   notes: "",
   source: "manual",
   rating: 0,
+  addedBy: "",
+  updatedBy: "",
   cookedDates: [],
   ...fields,
 });

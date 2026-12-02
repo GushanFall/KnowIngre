@@ -1,4 +1,42 @@
-import { maxRecipeImages, normalizeRecipeImageIds, recipeImageIdPattern } from "./recipe-images";
+import type { Database } from "bun:sqlite";
+import { normalizeRecipeIngredients } from "./cooking";
+import { ensureArray } from "./http";
+import {
+  loadRecipeImageDates, maxRecipeImages, normalizeRecipeImageIds, recipeImageIdPattern,
+  recipeImageResponse, storedRecipeImageIds, type RecipeImageColumns,
+} from "./recipe-images";
+
+export type RecipeRow = RecipeImageColumns & {
+  id: string;
+  user_id: string | null;
+  updated_by: string | null;
+  family_id: string | null;
+  name: string;
+  tags: string | null;
+  ingredients: string | null;
+  steps: string | null;
+  notes: string;
+  source: string;
+  rating: number;
+  cooked_dates: string | null;
+  created_at: string;
+  updated_at: string;
+  addedBy: string;
+  updatedBy: string;
+};
+
+export function serializeRecipes(db: Database, rows: RecipeRow[]) {
+  const recipes = rows.map(row => ({ row, imageIds: storedRecipeImageIds(row) }));
+  const imageDates = loadRecipeImageDates(db, recipes.flatMap(({ imageIds }) => imageIds));
+  return recipes.map(({ row: { updated_by: _editorId, ...row }, imageIds }) => ({
+    ...row,
+    ...recipeImageResponse(imageIds, imageDates),
+    tags: JSON.parse(row.tags || "[]") as string[],
+    ingredients: normalizeRecipeIngredients(JSON.parse(row.ingredients || "[]")),
+    steps: JSON.parse(row.steps || "[]") as string[],
+    cookedDates: JSON.parse(row.cooked_dates || "[]") as string[],
+  }));
+}
 
 type RecipePayload = {
   name: string;
@@ -75,3 +113,24 @@ export function validateRecipePayload(raw: any): { value?: RecipePayload; error?
   return { value: { name, tags, ingredients, steps, notes, source, rating, cookedDates, imageId, imageIds: rawImageIds === undefined ? undefined : normalizeRecipeImageIds(rawImageIds) } };
 }
 
+
+
+type StoredRecipeContent = Pick<RecipeRow, "name" | "tags" | "ingredients" | "steps" | "notes" | "source">;
+
+export function recipeContentChanged(current: StoredRecipeContent, next: RecipePayload) {
+  const { value: previous } = validateRecipePayload({
+    name: current.name,
+    notes: current.notes,
+    source: current.source,
+    tags: ensureArray(current.tags),
+    ingredients: ensureArray(current.ingredients),
+    steps: ensureArray(current.steps),
+  });
+  return !previous ||
+    previous.name !== next.name ||
+    previous.notes !== next.notes ||
+    previous.source !== next.source ||
+    JSON.stringify(previous.tags) !== JSON.stringify(next.tags) ||
+    JSON.stringify(previous.ingredients) !== JSON.stringify(next.ingredients) ||
+    JSON.stringify(previous.steps) !== JSON.stringify(next.steps);
+}

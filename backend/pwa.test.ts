@@ -16,15 +16,28 @@ function worker() {
   >();
   const stored = new Map<string, Response>();
   const deleted: string[] = [];
-  const network: Array<{ path: string; cache?: RequestCache }> = [];
+  const network: Array<{
+    path: string;
+    cache: RequestCache;
+    credentials?: RequestCredentials;
+    args: number;
+  }> = [];
   let cacheOpens = 0;
   let offline = false;
   let skipped = false;
   let claimed = false;
+  const constructorOptions = new WeakMap<Request, RequestInit>();
+  class WorkerRequest extends Request {
+    constructor(url: string, options: RequestInit) {
+      super(url, options);
+      constructorOptions.set(this, options);
+    }
+  }
   runInNewContext(
     readFileSync(new URL("../dist/sw.js", import.meta.url), "utf8"),
     {
       URL,
+      Request: WorkerRequest,
       Response,
       self: {
         location: { origin },
@@ -57,11 +70,22 @@ function worker() {
           deleted.push(name);
         },
       },
-      fetch: async (request: Request, init?: RequestInit) => {
+      fetch: async (...args: [Request, RequestInit?]) => {
+        const [request] = args;
         network.push({
           path: new URL(request.url).pathname,
-          cache: init?.cache,
+          cache: request.cache,
+          credentials: constructorOptions.get(request)?.credentials,
+          args: args.length,
         });
+        if (
+          request.mode === "navigate" &&
+          request.redirect === "manual" &&
+          args.length > 1
+        )
+          throw new TypeError(
+            "Chromium rejects RequestInit on a manual navigation",
+          );
         if (offline) throw new TypeError("offline");
         return new Response("network", {
           headers: {
@@ -89,8 +113,10 @@ function worker() {
         method: options.method,
         headers: options.auth ? { Authorization: "Bearer fixture" } : undefined,
       });
-      if (options.navigate)
+      if (options.navigate) {
         Object.defineProperty(request, "mode", { value: "navigate" });
+        Object.defineProperty(request, "redirect", { value: "manual" });
+      }
       let response: Promise<Response> | undefined;
       listeners.get("fetch")?.({
         request,
@@ -112,25 +138,38 @@ function worker() {
   };
 }
 
-test("worker bypasses all API traffic even when an API entry is already cached", async () => {
+test("worker does not intercept API traffic, including navigation, streaming and multipart targets", () => {
   const sw = worker();
   sw.stored.set(origin + "/api/bootstrap", new Response("stale"));
   for (const [path, method] of [
+    ["/api", "GET"],
     ["/api/bootstrap", "GET"],
     ["/api/recipe-images/abc", "GET"],
+    ["/api/recipe-images", "POST"],
     ["/api/ai/kitchen-assistant", "POST"],
     ["/api/auth/login", "POST"],
   ]) {
-    expect(
-      await (await sw.dispatch(path, { method, auth: true }))?.text(),
-    ).toBe("network");
-    expect(sw.network.at(-1)).toEqual({ path, cache: "no-store" });
+    expect(sw.dispatch(path, { method, auth: true })).toBeUndefined();
   }
   sw.goOffline();
-  await expect(
-    sw.dispatch("/api/bootstrap", { navigate: true })!,
-  ).rejects.toThrow("offline");
+  expect(sw.dispatch("/api/bootstrap", { navigate: true })).toBeUndefined();
+  expect(sw.network).toEqual([]);
   expect(sw.stats().cacheOpens).toBe(0);
+});
+
+test("manual navigations reuse the original request without RequestInit, even after repeated reloads", async () => {
+  const sw = worker();
+  for (const path of ["/", "/login", "/", "/login?invite=TEST"]) {
+    expect(await (await sw.dispatch(path, { navigate: true }))?.text()).toBe(
+      "network",
+    );
+    expect(sw.network.at(-1)).toMatchObject({
+      path: new URL(path, origin).pathname,
+      args: 1,
+      cache: "default",
+    });
+  }
+  expect(sw.stored.size).toBe(0);
 });
 
 test("only public hashed assets and icons are cached, and navigation falls back to retry", async () => {
@@ -156,6 +195,12 @@ test("only public hashed assets and icons are cached, and navigation falls back 
   expect(await (await sw.dispatch("/icons/icon-192.png"))?.text()).toBe(
     "network",
   );
+  expect(sw.network.at(-1)).toEqual({
+    path: "/icons/icon-192.png",
+    cache: "reload",
+    credentials: "same-origin",
+    args: 1,
+  });
   expect(
     await (await sw.dispatch("/login?invite=TEST", { navigate: true }))?.text(),
   ).toBe("network");

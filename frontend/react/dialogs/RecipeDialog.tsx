@@ -7,6 +7,7 @@ import { presetTags, relativeDate } from "../utils";
 import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { RecipePhotoFrame } from "../components/RecipePhotos";
+import { RecipeAttribution } from "../components/RecipeAttribution";
 import { recipeRatingPath, StarRating } from "../components/StarRating";
 import {
   recipePhotoLimit,
@@ -378,6 +379,12 @@ export default function RecipeDialog({ id }: { id?: string }) {
                 <Icon name="clock" />
                 {relativeDate(recipe.cookedDates.at(-1))}
               </span>
+              {state.scope === "family" && recipe.addedBy ? (
+                <RecipeAttribution name={recipe.addedBy} />
+              ) : null}
+              {state.scope === "family" && recipe.updatedBy ? (
+                <RecipeAttribution name={recipe.updatedBy} kind="last-edit" />
+              ) : null}
               {recipe.source === "ai" ? (
                 <span className="viewer-source">
                   <Icon name="sparkle" />

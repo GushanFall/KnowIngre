@@ -33,16 +33,13 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   const { pathname } = url;
 
-  // Bypass both Cache Storage and any HTTP cache left by older releases.
-  if (pathname === "/api" || pathname.startsWith("/api/")) {
-    event.respondWith(fetch(request, { cache: "no-store" }));
+  // Let the browser send API requests and stream their replies natively.
+  if (pathname === "/api" || pathname.startsWith("/api/")) return;
+  if (request.mode === "navigate") {
+    event.respondWith(fetch(request).catch(offlinePage));
     return;
   }
   if (request.method !== "GET") return;
-  if (request.mode === "navigate") {
-    event.respondWith(fetch(request, { cache: "no-store" }).catch(offlinePage));
-    return;
-  }
   if (
     !request.headers.has("Authorization") &&
     (icons.has(pathname) || hashedAsset.test(pathname))
@@ -55,10 +52,10 @@ async function staticAsset(request, isIcon) {
   const cache = await caches.open(cacheName).catch(() => null);
   const cached = await cache?.match(request).catch(() => null);
   if (cached) return cached;
-  const response = await fetch(
-    request,
-    isIcon ? { cache: "reload" } : undefined,
-  );
+  const networkRequest = isIcon
+    ? new Request(request.url, { cache: "reload", credentials: "same-origin" })
+    : request;
+  const response = await fetch(networkRequest);
   const type = response.headers.get("Content-Type") ?? "";
   if (
     cache &&

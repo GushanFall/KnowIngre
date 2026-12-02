@@ -8,6 +8,7 @@ db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=M
 // Migration: add is_admin and family columns
 try { db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN family_id TEXT"); } catch {}
+try { db.exec("ALTER TABLE recipes ADD COLUMN updated_by TEXT REFERENCES users(id) ON DELETE SET NULL"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN image_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN image_ids TEXT DEFAULT '[]'"); } catch {}
 try { db.exec("ALTER TABLE inventory ADD COLUMN family_id TEXT"); } catch {}
@@ -42,6 +43,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS recipes (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     family_id TEXT REFERENCES families(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
     tags TEXT DEFAULT '[]',
@@ -128,6 +130,7 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_recipes_user_id ON recipes(user_id);
+  CREATE INDEX IF NOT EXISTS idx_recipes_updated_by ON recipes(updated_by) WHERE updated_by IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_recipes_family_id ON recipes(family_id);
   CREATE INDEX IF NOT EXISTS idx_inventory_user_id ON inventory(user_id);
   CREATE INDEX IF NOT EXISTS idx_inventory_family_id ON inventory(family_id);

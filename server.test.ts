@@ -1319,13 +1319,13 @@ describe("recipe rating API", () => {
     }
     expect((await request("/api/recipes/unknown/rating", "PATCH", { rating: 3 })).status).toBe(404);
     expect(await get()).toEqual(before);
-    expect(await request(path, "PATCH", { rating: 5, name: "不会覆盖菜名" })).toEqual({
+    expect(await request(path, "PATCH", { rating: 5, name: "不会覆盖菜名" })).toMatchObject({
       status: 200, data: { ok: true, rating: 5 },
     });
     const rated = await get();
     expect(rated.updated_at > before.updated_at).toBe(true);
     expect(rated).toEqual({ ...before, rating: 5, updated_at: rated.updated_at });
-    expect((await request(path, "PATCH", { rating: 0 })).data).toEqual({ ok: true, rating: 0 });
+    expect((await request(path, "PATCH", { rating: 0 })).data).toMatchObject({ ok: true, rating: 0 });
     expect((await get()).rating).toBe(0);
     await request(`/api/recipes/${id}`, "DELETE");
   });
@@ -1346,9 +1346,93 @@ describe("recipe rating API", () => {
     expect((await request(personalPath + scope, "PATCH", { rating: 4 }, owner)).status).toBe(404);
     expect((await request(sharedPath + scope, "PATCH", { rating: 4 }, member)).status).toBe(409);
     expect((await request("/api/family/join", "POST", { code: family.data.inviteCode }, member)).status).toBe(200);
-    expect((await request(sharedPath + scope, "PATCH", { rating: 4 }, member)).data).toEqual({ ok: true, rating: 4 });
+    expect((await request(sharedPath + scope, "PATCH", { rating: 4 }, member)).data).toMatchObject({ ok: true, rating: 4 });
     expect((await request(`/api/recipes${scope}`, "GET", undefined, owner)).data[0].rating).toBe(4);
     expect((await request("/api/recipes", "GET", undefined, owner)).data[0].rating).toBe(2);
+  });
+});
+
+describe("family recipe attribution", () => {
+  test("tracks both contributors and preserves the last editor across rating and photo-only writes", async () => {
+    const nameA = "家谱添加人甲";
+    const nameB = "家谱编辑人乙";
+    const register = (username: string, ip: string) => request("/api/auth/register", "POST", {
+      username, password: "test1234",
+    }, "", ip);
+    const accountA = await register(nameA, "192.0.2.232");
+    const accountB = await register(nameB, "192.0.2.233");
+    expect(accountA.status).toBe(200);
+    expect(accountB.status).toBe(200);
+    const actorA = accountA.data.token;
+    const actorB = accountB.data.token;
+    const family = await request("/api/family/create", "POST", { name: "署名测试家庭" }, actorA);
+    expect((await request("/api/family/join", "POST", { code: family.data.inviteCode }, actorB)).status).toBe(200);
+    const scope = "?scope=family&familyId=" + family.data.id;
+    const draft = { name: "家庭厨谱番茄炒蛋", ingredients: [{ name: "鸡蛋", amount: "2个" }], steps: ["炒熟"] };
+    const created = await request("/api/recipes" + scope, "POST", { ...draft, addedBy: nameB, updatedBy: nameB }, actorA);
+    expect(created.status).toBe(200);
+    expect(created.data).toMatchObject({ name: draft.name, addedBy: nameA, updatedBy: "" });
+    const id = created.data.id;
+    const path = "/api/recipes/" + id;
+    const forB = (endpoint: string) => request(endpoint + scope, "GET", undefined, actorB);
+    const authors = async (recipePath = path) => {
+      const { addedBy, updatedBy } = (await forB(recipePath)).data;
+      return { addedBy, updatedBy };
+    };
+    expect((await forB("/api/recipes")).data[0]).toMatchObject({ addedBy: nameA, updatedBy: "" });
+    expect((await forB("/api/bootstrap")).data.recipes[0]).toMatchObject({ addedBy: nameA, updatedBy: "" });
+    expect(await authors()).toEqual({ addedBy: nameA, updatedBy: "" });
+    expect((await request(path, "GET", undefined, actorB)).status).toBe(404);
+    expect((await request(path + scope, "GET", undefined, "")).status).toBe(401);
+
+    const edited = { ...draft, notes: "由另一位成员编辑" };
+    const update = await request(path + scope, "PUT", { ...edited, addedBy: nameB, updatedBy: nameA }, actorB);
+    expect(update.status).toBe(200);
+    expect(update.data).toMatchObject({ id, addedBy: nameA, updatedBy: nameB, notes: edited.notes });
+    expect(await authors()).toEqual({ addedBy: nameA, updatedBy: nameB });
+    expect((await forB("/api/recipes")).data[0]).toMatchObject({ addedBy: nameA, updatedBy: nameB });
+    expect((await forB("/api/bootstrap")).data.recipes[0]).toMatchObject({ addedBy: nameA, updatedBy: nameB });
+    const rating = await request(path + "/rating" + scope, "PATCH", { rating: 5 }, actorA);
+    expect(rating.data).toMatchObject({ id, addedBy: nameA, updatedBy: nameB, rating: 5 });
+    const photo = await handle(new Request("http://localhost/api/recipe-images", {
+      method: "POST", body: readFileSync(new URL("./public/icons/icon-192.png", import.meta.url)),
+      headers: { Authorization: "Bearer " + actorA, "Content-Type": "image/png" },
+    }));
+    expect(photo.status).toBe(200);
+    const { id: imageId } = await photo.json() as { id: string };
+    expect((await request(path + "/images" + scope, "POST", { imageId }, actorA)).status).toBe(200);
+    expect(await authors()).toEqual({ addedBy: nameA, updatedBy: nameB });
+    const mediaOnly = await request(path + scope, "PUT", { ...edited, imageIds: [], rating: 4 }, actorA);
+    expect(mediaOnly.data).toMatchObject({ addedBy: nameA, updatedBy: nameB, rating: 4, images: [] });
+
+    const personal = await request("/api/recipes?scope=personal", "POST", draft, actorB);
+    expect(personal.data).toMatchObject({ addedBy: nameB, updatedBy: "" });
+    const personalPath = "/api/recipes/" + personal.data.id;
+    expect((await request(personalPath, "GET", undefined, actorB)).data.addedBy).toBe(nameB);
+    expect((await forB(personalPath)).status).toBe(404);
+    expect((await request(path + scope, "PUT", { ...edited, notes: "原添加者修改" }, actorA)).data.updatedBy).toBe(nameA);
+    const sync = await request(personalPath + "/sync", "POST", { to: "family" }, actorB);
+    expect(sync.data).toMatchObject({ id, updated: true });
+    expect(await authors()).toEqual({ addedBy: nameA, updatedBy: nameB });
+
+    const another = await request("/api/recipes", "POST", { ...draft, name: "后来同步的菜谱" }, actorB);
+    const copy = await request("/api/recipes/" + another.data.id + "/sync", "POST", { to: "family" }, actorB);
+    const copyPath = "/api/recipes/" + copy.data.id;
+    expect(await authors(copyPath)).toEqual({ addedBy: nameB, updatedBy: "" });
+    expect((await request(copyPath + scope, "PUT", { ...draft, name: "后来同步的菜谱", notes: "添加者甲改了这道菜" }, actorA)).data)
+      .toMatchObject({ addedBy: nameB, updatedBy: nameA });
+
+    expect((await request("/api/admin/users/delete", "POST", {
+      userIds: [accountA.data.user.id],
+    })).status).toBe(200);
+    expect(await authors()).toEqual({ addedBy: "", updatedBy: nameB });
+    expect(await authors(copyPath)).toEqual({ addedBy: nameB, updatedBy: "" });
+    const { db } = await import("./backend/database");
+    expect(db.query("SELECT updated_by FROM recipes WHERE id = ?").get(copy.data.id)).toEqual({ updated_by: null });
+    const snapshot = (await forB("/api/bootstrap")).data.recipes;
+    expect(snapshot.find((recipe: any) => recipe.id === id)).toMatchObject({ addedBy: "", updatedBy: nameB });
+    expect(snapshot.find((recipe: any) => recipe.id === copy.data.id)).toMatchObject({ addedBy: nameB, updatedBy: "" });
+    expect((await request(personalPath, "GET", undefined, actorB)).data.addedBy).toBe(nameB);
   });
 });
 

@@ -13,6 +13,7 @@ import { useFeedback } from "../feedback";
 import type { Recipe, Scope } from "../types";
 import { inventoryNameIndex, missingIngredients, relativeDate } from "../utils";
 import { RecipeArt } from "../components/RecipeArt";
+import { RecipeAttribution } from "../components/RecipeAttribution";
 import { SavedRecipeRating } from "../components/StarRating";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
@@ -31,6 +32,7 @@ const RecipeCard = memo(function RecipeCard({
   const actions = useKitchenActions();
   const { notify } = useFeedback();
   const titleId = useId();
+  const editor = recipe.updatedBy !== recipe.addedBy ? recipe.updatedBy : "";
   return (
     <article className={`recipe-card${inMenu ? " in-menu" : ""}`}>
       <RecipeArt recipe={recipe} />
@@ -76,6 +78,12 @@ const RecipeCard = memo(function RecipeCard({
             : "还没做过"}
         </span>
       </div>
+      {scope === "family" && (recipe.addedBy || editor) ? (
+        <div className="card-meta card-attribution-meta">
+          {recipe.addedBy ? <RecipeAttribution name={recipe.addedBy} /> : null}
+          {editor ? <RecipeAttribution name={editor} kind="edited" /> : null}
+        </div>
+      ) : null}
       <div className="card-footer">
         <span className="card-hint">
           {inMenu ? (

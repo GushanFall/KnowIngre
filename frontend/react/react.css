@@ -364,6 +364,60 @@
 .recipe-rating button[aria-disabled="true"] {
   cursor: default;
 }
+.recipe-attribution,
+.viewer-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.recipe-attribution {
+  min-width: 0;
+  max-width: 100%;
+}
+.recipe-attribution[data-kind="added"] {
+  background: color-mix(in srgb, var(--pine-ghost) 60%, var(--paper));
+  border-color: color-mix(in srgb, var(--pine) 16%, transparent);
+  color: color-mix(in srgb, var(--pine) 75%, var(--ink));
+}
+.recipe-attribution[data-kind="edited"] {
+  background: color-mix(in srgb, var(--ochre-ghost) 72%, var(--paper));
+  border-color: color-mix(in srgb, var(--ochre) 20%, transparent);
+  color: color-mix(in srgb, var(--ochre-ink) 80%, var(--ink));
+}
+.recipe-attribution > :not(.recipe-attribution-name) {
+  flex: none;
+}
+:is(.recipe-attribution, .viewer-source) > .icon {
+  width: 12px;
+  height: 12px;
+}
+.recipe-attribution-name {
+  min-width: 0;
+  max-width: 7.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.recipe-attribution-action {
+  opacity: 0.78;
+}
+#recipeGrid .card-attribution-meta {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.card-attribution-meta .recipe-attribution-name {
+  max-width: 5.5rem;
+}
+.viewer-meta {
+  row-gap: 6px;
+}
 .recipe-load-more {
   grid-column: 1 / -1;
   text-align: center;

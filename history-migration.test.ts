@@ -53,6 +53,7 @@ test("migrates legacy cooked_dates without modifying or duplicating them", () =>
   expect(rows).toHaveLength(3);
   expect(rows[0]).toMatchObject({ recipe_id: "legacy-personal", user_id: "legacy-user", family_id: null });
   expect(rows[2]).toMatchObject({ recipe_id: "legacy-family", user_id: null, family_id: "old-family" });
+  expect(migrated.query("SELECT updated_by FROM recipes ORDER BY id").all()).toEqual([{ updated_by: null }, { updated_by: null }]);
   const original = migrated.query("SELECT cooked_dates FROM recipes WHERE id='legacy-personal'").get() as any;
   expect(JSON.parse(original.cooked_dates)).toEqual(["2024-01-01T10:00:00.000Z", "2024-02-02T10:00:00.000Z"]);
   expect((migrated.query("PRAGMA integrity_check").get() as any).integrity_check).toBe("ok");

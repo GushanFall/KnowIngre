@@ -27,12 +27,17 @@ export interface Recipe {
   source: string;
   rating: number;
   cookedDates: string[];
+  addedBy: string;
+  updatedBy: string;
   created_at?: string;
   imageId?: string;
   imageUrl?: string;
   images?: RecipePhoto[];
 }
-export type RecipeDraft = Omit<Recipe, "id" | "cookedDates" | "created_at">;
+export type RecipeDraft = Omit<
+  Recipe,
+  "id" | "cookedDates" | "created_at" | "addedBy" | "updatedBy"
+>;
 export interface Inventory {
   id: string;
   name: string;
