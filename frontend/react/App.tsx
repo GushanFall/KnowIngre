@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -23,6 +24,7 @@ import Inventory from "./pages/Inventory";
 import CookDialog from "./dialogs/CookDialog";
 import { DelayedFallback } from "./components/DelayedFallback";
 import { SlidingIndicator } from "./components/SlidingIndicator";
+import { tabSwitchScrollTop } from "./tab-scroll";
 import {
   AssistantDialog,
   History,
@@ -75,15 +77,37 @@ function AuthenticatedApp() {
     setFamilyId((current) => (current === invalidId ? null : current));
   }, []);
   const [tab, setTab] = useState<Tab>("menu");
+  const pendingTabScroll = useRef<{ tab: Tab; top: number } | null>(null);
   const [switching, setSwitching] = useState(false);
   const [controls, setControls] = useState<WorkspaceControls>();
   const currentControls =
     controls?.familyId === familyId ? controls : undefined;
   function navigate(value: Tab) {
     if (value === tab) return;
-    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    const tabBar = document.querySelector(".tab-bar");
+    const header = document.querySelector(".app-header");
+    const tabStyle = tabBar ? getComputedStyle(tabBar) : null;
+    const collapseY =
+      header && tabStyle?.position === "sticky"
+        ? Math.max(
+            0,
+            header.getBoundingClientRect().height -
+              (parseFloat(tabStyle.top) || 0),
+          )
+        : null;
+    pendingTabScroll.current = {
+      tab: value,
+      top: tabSwitchScrollTop(window.scrollY, collapseY),
+    };
     setTab(value);
   }
+  useLayoutEffect(() => {
+    const pending = pendingTabScroll.current;
+    if (pending?.tab !== tab) return;
+    pendingTabScroll.current = null;
+    if (window.scrollY !== pending.top)
+      window.scrollTo({ top: pending.top, behavior: "instant" });
+  }, [tab]);
   useEffect(() => {
     if (!getToken()) {
       location.replace("/login.html");

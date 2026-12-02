@@ -1766,7 +1766,11 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .header-inner { padding: 12px 16px; }
   .brand-text h1 { font-size: 1.15rem; }
   .brand-text .subtitle { font-size: 0.7rem; }
-  .content { padding: 20px 12px 40px; }
+  .content {
+    /* Leave one pixel so a fractional header can scroll fully out of view. */
+    min-height: max(0px, calc(100dvh - var(--sticky-header-height) - var(--status-height) + 1px));
+    padding: 20px 12px 40px;
+  }
   .tab { padding: 12px 16px; font-size: 0.82rem; }
   .tab-bar-inner { padding: 0 12px; }
   .recipe-grid { grid-template-columns: 1fr; }
