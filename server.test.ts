@@ -1436,6 +1436,129 @@ describe("family recipe attribution", () => {
   });
 });
 
+describe("recipe sync attribution", () => {
+  test("skips equal recipes with normalized albums and retains the target creator on overwrite", async () => {
+    const actor = await request("/api/auth/register", "POST", {
+      username: "批量同步成员", password: "test1234",
+    }, "", "192.0.2.225");
+    const partner = await request("/api/auth/register", "POST", {
+      username: "同步目标原作者", password: "test1234",
+    }, "", "192.0.2.226");
+    const owner = actor.data.token;
+    const targetCreator = partner.data.token;
+    const family = await request("/api/family/create", "POST", { name: "无变化同步家庭" }, targetCreator);
+    const scope = "?scope=family&familyId=" + family.data.id;
+    const photo = await handle(new Request("http://localhost/api/recipe-images", {
+      method: "POST", body: readFileSync(new URL("./public/icons/icon-192.png", import.meta.url)),
+      headers: { Authorization: "Bearer " + owner, "Content-Type": "image/png" },
+    }));
+    expect(photo.status).toBe(200);
+    const { id: photoId } = await photo.json() as { id: string };
+    const draft = { name: "一起做的番茄炒蛋", ingredients: [{ name: "鸡蛋", amount: "2个" }], steps: ["炒熟"], imageIds: [photoId] };
+    const personal = await request("/api/recipes", "POST", draft, owner);
+    expect(personal.data).toMatchObject({ addedBy: "批量同步成员", updatedBy: "" });
+    expect((await request("/api/family/join", "POST", { code: family.data.inviteCode }, owner)).status).toBe(200);
+    const shared = await request("/api/recipes" + scope, "POST", draft, targetCreator);
+    const sharedPath = "/api/recipes/" + shared.data.id + scope;
+    const syncPath = "/api/recipes/" + personal.data.id + "/sync";
+    const { db } = await import("./backend/database");
+    db.query("UPDATE recipes SET image_ids=?, updated_at=? WHERE id=?")
+      .run(JSON.stringify([photoId, photoId], null, 2), "2020-01-01T00:00:00.000Z", shared.data.id);
+    const snapshot = () => db.query("SELECT created_by, updated_at, updated_by, image_ids FROM recipes WHERE id=?").get(shared.data.id);
+    const before = snapshot();
+    expect((await request(syncPath, "POST", { to: "family" }, owner)).data)
+      .toEqual({ id: shared.data.id, updated: false, skipped: true });
+    expect((await request("/api/recipes/sync", "POST", { from: "personal", to: "family" }, owner)).data)
+      .toEqual({ synced: 0, updated: 0, skipped: 1 });
+    expect(snapshot()).toEqual(before);
+    expect((await request(sharedPath, "GET", undefined, owner)).data).toMatchObject({
+      addedBy: "同步目标原作者", updatedBy: "", user_id: partner.data.user.id,
+    });
+
+    expect((await request("/api/recipes/" + personal.data.id + "/rating", "PATCH", { rating: 4 }, owner)).status).toBe(200);
+    expect((await request(syncPath, "POST", { to: "family" }, owner)).data)
+      .toEqual({ id: shared.data.id, updated: true, skipped: false });
+    const changed = (await request(sharedPath, "GET", undefined, owner)).data;
+    expect(changed).toMatchObject({ addedBy: "同步目标原作者", updatedBy: "批量同步成员", rating: 4, user_id: partner.data.user.id });
+    expect(changed.updated_at > "2020-01-01T00:00:00.000Z").toBe(true);
+    const fresh = await request("/api/recipes", "POST", { ...draft, name: "加入家庭前的菜谱" }, owner);
+    // The owner may have other personal recipes; the summary reports one new and one equal.
+    expect((await request("/api/sync-all", "POST", { from: "personal", to: "family" }, owner)).data)
+      .toEqual({ synced: 1, updated: 0, skipped: 1 });
+    expect((await request("/api/recipes" + scope, "GET", undefined, owner)).data
+      .find((recipe: any) => recipe.name === fresh.data.name))
+      .toMatchObject({ addedBy: "批量同步成员", updatedBy: "" });
+  });
+
+  test("preserves attribution across family to personal to renamed family copies and deletions", async () => {
+    async function register(username: string, ip: string) {
+      return (await request("/api/auth/register", "POST", { username, password: "test1234" }, "", ip)).data;
+    }
+    const a = await register("闭环原作者", "192.0.2.227");
+    const b = await register("闭环同步人", "192.0.2.228");
+    const c = await register("闭环其他编辑者", "192.0.2.229");
+    const personalDraft = { name: "早于家庭的烤南瓜", ingredients: [{ name: "南瓜", amount: "300g" }], steps: ["烤熟"] };
+    const personalBeforeJoining = (await request("/api/recipes", "POST", personalDraft, b.token)).data;
+    const family = await request("/api/family/create", "POST", { name: "署名闭环家庭" }, a.token);
+    for (const member of [b, c]) expect((await request("/api/family/join", "POST", { code: family.data.inviteCode }, member.token)).status).toBe(200);
+    const scope = "?scope=family&familyId=" + family.data.id;
+    const draft = { ...personalDraft, name: "家庭烤南瓜" };
+    const source = (await request("/api/recipes" + scope, "POST", draft, a.token)).data;
+    const recipePath = (id: string) => "/api/recipes/" + id;
+    const sync = (id: string, to: string) => request(recipePath(id) + "/sync", "POST", { to }, b.token);
+    const read = async (id: string, suffix = "") => (await request(recipePath(id) + suffix, "GET", undefined, b.token)).data;
+    const toFamily = (await sync(personalBeforeJoining.id, "family")).data;
+    expect(await read(toFamily.id, scope)).toMatchObject({ addedBy: "闭环同步人", updatedBy: "" });
+
+    const personalCopy = (await sync(source.id, "personal")).data;
+    expect(await read(personalCopy.id)).toMatchObject({ addedBy: "闭环原作者", updatedBy: "", user_id: b.user.id });
+    const renamed = { ...draft, name: "改名后的家庭烤南瓜", notes: "改用小火慢烤" };
+    expect((await request(recipePath(personalCopy.id), "PUT", renamed, b.token)).data)
+      .toMatchObject({ addedBy: "闭环原作者", updatedBy: "闭环同步人" });
+    const roundTrip = (await sync(personalCopy.id, "family")).data;
+    expect(await read(roundTrip.id, scope)).toMatchObject({
+      addedBy: "闭环原作者", updatedBy: "闭环同步人", name: renamed.name, user_id: b.user.id,
+    });
+
+    const other = { ...draft, name: "别的成员编辑过的菜" };
+    const editedSource = (await request("/api/recipes" + scope, "POST", other, a.token)).data;
+    expect((await request(recipePath(editedSource.id) + scope, "PUT", { ...other, notes: "第三位成员改的" }, c.token)).status).toBe(200);
+    const editedCopy = (await sync(editedSource.id, "personal")).data;
+    expect(await read(editedCopy.id)).toMatchObject({ addedBy: "闭环原作者", updatedBy: "闭环其他编辑者" });
+
+    expect((await request("/api/admin/users/delete", "POST", { userIds: [c.user.id, a.user.id] })).status).toBe(200);
+    expect(await read(personalCopy.id)).toMatchObject({ addedBy: "", updatedBy: "闭环同步人", user_id: b.user.id });
+    expect(await read(roundTrip.id, scope)).toMatchObject({ addedBy: "", updatedBy: "闭环同步人", user_id: b.user.id });
+    expect(await read(editedCopy.id)).toMatchObject({ addedBy: "", updatedBy: "", user_id: b.user.id });
+    expect(await read(editedSource.id, scope)).toMatchObject({ addedBy: "", updatedBy: "", user_id: null });
+    const { db } = await import("./backend/database");
+    expect(db.query("SELECT created_by, updated_by FROM recipes WHERE id=?").get(editedCopy.id))
+      .toEqual({ created_by: null, updated_by: null });
+    expect((await request(recipePath(editedCopy.id), "PUT", { ...other, name: "再同步的无署名菜" }, b.token)).data.addedBy).toBe("");
+    const anonymousCopy = (await sync(editedCopy.id, "family")).data;
+    expect(await read(anonymousCopy.id, scope)).toMatchObject({ addedBy: "", updatedBy: "闭环同步人" });
+  });
+
+  test("accepts JSON backups without trusting imported authors and keeps an existing creator", async () => {
+    const account = await request("/api/auth/register", "POST", {
+      username: "备份导入成员", password: "test1234",
+    }, "", "192.0.2.230");
+    const memberToken = account.data.token;
+    const family = await request("/api/family/create", "POST", { name: "署名导入家庭" }, memberToken);
+    const scope = "?scope=family&familyId=" + family.data.id;
+    const member = await request("/api/auth/register", "POST", {
+      username: "备份覆盖成员", password: "test1234",
+    }, "", "192.0.2.231");
+    expect((await request("/api/family/join", "POST", { code: family.data.inviteCode }, member.data.token)).status).toBe(200);
+    const recipe = { id: "recipe-backup-attribution", name: "备份里的凉拌黄瓜", ingredients: [], steps: ["拌匀"], created_by: "伪造的作者", updated_by: "伪造的编辑者" };
+    const read = async () => (await request("/api/recipes/" + recipe.id + scope, "GET", undefined, memberToken)).data;
+    expect((await request("/api/import" + scope, "POST", { recipes: [recipe], inventory: [] }, memberToken)).status).toBe(200);
+    expect(await read()).toMatchObject({ addedBy: "备份导入成员", updatedBy: "" });
+    expect((await request("/api/import" + scope, "POST", { recipes: [{ ...recipe, notes: "补上蒜末" }], inventory: [] }, member.data.token)).status).toBe(200);
+    expect(await read()).toMatchObject({ addedBy: "备份导入成员", updatedBy: "备份覆盖成员", notes: "补上蒜末" });
+  });
+});
+
 describe("recipe photos", () => {
   const images = {
     png: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAABHNCSVQICAgIfAhkiAAAAAFzUkdCAK7OHOkAAAAYSURBVCiRY7SsSPjPQAJgIkXxqIaRpAEA1JMCKMiGbhUAAAAASUVORK5CYII=", "base64"),

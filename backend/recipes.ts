@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { normalizeRecipeIngredients } from "./cooking";
 import { ensureArray } from "./http";
 import {
@@ -6,9 +7,11 @@ import {
   recipeImageResponse, storedRecipeImageIds, type RecipeImageColumns,
 } from "./recipe-images";
 
-export type RecipeRow = RecipeImageColumns & {
+export type StoredRecipeRow = RecipeImageColumns & {
   id: string;
   user_id: string | null;
+  created_by: string | null;
+  creator_removed: number;
   updated_by: string | null;
   family_id: string | null;
   name: string;
@@ -21,6 +24,9 @@ export type RecipeRow = RecipeImageColumns & {
   cooked_dates: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type RecipeRow = StoredRecipeRow & {
   addedBy: string;
   updatedBy: string;
 };
@@ -28,7 +34,7 @@ export type RecipeRow = RecipeImageColumns & {
 export function serializeRecipes(db: Database, rows: RecipeRow[]) {
   const recipes = rows.map(row => ({ row, imageIds: storedRecipeImageIds(row) }));
   const imageDates = loadRecipeImageDates(db, recipes.flatMap(({ imageIds }) => imageIds));
-  return recipes.map(({ row: { updated_by: _editorId, ...row }, imageIds }) => ({
+  return recipes.map(({ row: { created_by: _creatorId, creator_removed: _removed, updated_by: _editorId, ...row }, imageIds }) => ({
     ...row,
     ...recipeImageResponse(imageIds, imageDates),
     tags: JSON.parse(row.tags || "[]") as string[],
@@ -36,6 +42,14 @@ export function serializeRecipes(db: Database, rows: RecipeRow[]) {
     steps: JSON.parse(row.steps || "[]") as string[],
     cookedDates: JSON.parse(row.cooked_dates || "[]") as string[],
   }));
+}
+
+export function sameRecipeSyncContent(a: StoredRecipeRow, b: StoredRecipeRow) {
+  return a.notes === b.notes && a.source === b.source && a.rating === b.rating &&
+    isDeepStrictEqual(storedRecipeImageIds(a), storedRecipeImageIds(b)) &&
+    (["tags", "ingredients", "steps"] as const).every(field =>
+      isDeepStrictEqual(ensureArray(a[field]), ensureArray(b[field])),
+    );
 }
 
 type RecipePayload = {

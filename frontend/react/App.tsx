@@ -391,7 +391,7 @@ function Workspace({
             </Activity>
             {visited.has("recipes") ? (
               <Activity mode={tab === "recipes" ? "visible" : "hidden"}>
-                <Recipes />
+                <Recipes username={user.username} />
               </Activity>
             ) : null}
             {visited.has("inventory") ? (
@@ -482,7 +482,13 @@ function Dialogs({
   if (!dialog) return null;
   switch (dialog.kind) {
     case "recipe":
-      return <RecipeDialog key={dialog.id || "new"} id={dialog.id} />;
+      return (
+        <RecipeDialog
+          key={dialog.id || "new"}
+          id={dialog.id}
+          username={user.username}
+        />
+      );
     case "inventory":
       return (
         <InventoryDialog

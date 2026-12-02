@@ -8,6 +8,8 @@ db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=M
 // Migration: add is_admin and family columns
 try { db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN family_id TEXT"); } catch {}
+try { db.exec("ALTER TABLE recipes ADD COLUMN created_by TEXT REFERENCES users(id) ON DELETE SET NULL"); } catch {}
+try { db.exec("ALTER TABLE recipes ADD COLUMN creator_removed INTEGER NOT NULL DEFAULT 0"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN updated_by TEXT REFERENCES users(id) ON DELETE SET NULL"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN image_id TEXT DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE recipes ADD COLUMN image_ids TEXT DEFAULT '[]'"); } catch {}
@@ -43,6 +45,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS recipes (
     id TEXT PRIMARY KEY,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    creator_removed INTEGER NOT NULL DEFAULT 0,
     updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     family_id TEXT REFERENCES families(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
@@ -130,6 +134,7 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_recipes_user_id ON recipes(user_id);
+  CREATE INDEX IF NOT EXISTS idx_recipes_created_by ON recipes(created_by);
   CREATE INDEX IF NOT EXISTS idx_recipes_updated_by ON recipes(updated_by) WHERE updated_by IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_recipes_family_id ON recipes(family_id);
   CREATE INDEX IF NOT EXISTS idx_inventory_user_id ON inventory(user_id);
@@ -220,6 +225,27 @@ function migrateFamilyMenuUniqueness() {
   migrate();
 }
 
+// Deleting a creator must not make a synced copy appear to be authored by its owner.
+db.exec(`
+  CREATE TRIGGER IF NOT EXISTS recipes_remember_removed_creator
+  BEFORE DELETE ON users
+  BEGIN
+    UPDATE recipes SET created_by = NULL, creator_removed = 1
+    WHERE created_by = OLD.id OR (created_by IS NULL AND user_id = OLD.id);
+  END;
+`);
+
+const migrateRecipeCreators = db.transaction(() => {
+  const migration = db.query("INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)")
+    .run("2026-12-recipe-creators-v1");
+  if (!migration.changes) return;
+  db.exec(`
+    UPDATE recipes SET created_by = user_id
+    WHERE created_by IS NULL AND creator_removed = 0 AND user_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM users WHERE users.id = recipes.user_id)
+  `);
+});
+
 function resolveJwtSecret(): string {
   const configured = String(process.env.JWT_SECRET || "").trim();
   if (configured) return configured;
@@ -233,5 +259,6 @@ function resolveJwtSecret(): string {
 migrateLegacyInventoryAmounts();
 migrateCookHistory();
 migrateFamilyMenuUniqueness();
+migrateRecipeCreators.immediate();
 export const JWT_SECRET = resolveJwtSecret();
 

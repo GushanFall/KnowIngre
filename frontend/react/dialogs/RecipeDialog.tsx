@@ -7,7 +7,10 @@ import { presetTags, relativeDate } from "../utils";
 import { Modal } from "../components/Modal";
 import { Icon } from "../components/Icon";
 import { RecipePhotoFrame } from "../components/RecipePhotos";
-import { RecipeAttribution } from "../components/RecipeAttribution";
+import {
+  RecipeAttribution,
+  visibleRecipeContributors,
+} from "../components/RecipeAttribution";
 import { recipeRatingPath, StarRating } from "../components/StarRating";
 import {
   recipePhotoLimit,
@@ -17,11 +20,22 @@ import {
 } from "../recipe-photos";
 import { compressRecipeImage } from "../image-compress";
 import { ErrorNotice } from "../components/Controls";
-export default function RecipeDialog({ id }: { id?: string }) {
+export default function RecipeDialog({
+  id,
+  username,
+}: {
+  id?: string;
+  username: string;
+}) {
   const data = useData();
   const { actions, state } = useKitchen();
   const { confirm, notify } = useFeedback();
   const recipe = data.recipes.find((recipe) => recipe.id === id);
+  const { creator, editor } = visibleRecipeContributors(
+    recipe,
+    state.scope,
+    username,
+  );
   const [mode, setMode] = useState<"view" | "edit">(id ? "view" : "edit");
   const [draft, setDraft] = useState<RecipeDraft>(() =>
     recipe
@@ -379,11 +393,9 @@ export default function RecipeDialog({ id }: { id?: string }) {
                 <Icon name="clock" />
                 {relativeDate(recipe.cookedDates.at(-1))}
               </span>
-              {state.scope === "family" && recipe.addedBy ? (
-                <RecipeAttribution name={recipe.addedBy} />
-              ) : null}
-              {state.scope === "family" && recipe.updatedBy ? (
-                <RecipeAttribution name={recipe.updatedBy} kind="last-edit" />
+              {creator ? <RecipeAttribution name={creator} /> : null}
+              {editor ? (
+                <RecipeAttribution name={editor} kind="last-edit" />
               ) : null}
               {recipe.source === "ai" ? (
                 <span className="viewer-source">

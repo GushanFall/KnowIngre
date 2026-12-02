@@ -3,7 +3,7 @@ import { db, JWT_SECRET } from "./backend/database";
 import { databaseBackup } from "./backend/backup";
 import { formatRecipeReferences, retrieveRecipesForDish, retrieveRecipesForQuestion } from "./backend/recipe-rag";
 import { AI_GEN_PROMPT, AI_MODIFY_PROMPT, KITCHEN_ASSISTANT_PROMPT } from "./backend/ai-prompts";
-import { recipeContentChanged, serializeRecipes, validateRecipePayload, type RecipeRow } from "./backend/recipes";
+import { recipeContentChanged, sameRecipeSyncContent, serializeRecipes, validateRecipePayload, type RecipeRow, type StoredRecipeRow } from "./backend/recipes";
 import {
   expireUnusedUploads, ImageUploadError, loadRecipeImageDates, normalizeRecipeImageIds, readRecipeImage,
   recipeImageExists, recipeImageIdPattern, recipeImageResponse, reclaimRecipeImages,
@@ -246,6 +246,7 @@ const deleteMembers = db.transaction((actorId: string, ids: string[]) => {
   const deleted = db.query(
     `DELETE FROM users WHERE id IN (${memberIdsSql}) RETURNING id`,
   ).all(targetIds);
+  db.query(`UPDATE recipes SET user_id = NULL WHERE user_id IN (${memberIdsSql})`).run(targetIds);
   reclaimRecipeImages(db, images.flatMap(recipeImageCandidates));
   return { ok: true, deleted: deleted.length };
 });
@@ -498,7 +499,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   const syncOne = method === "POST" && /^\/api\/recipes\/[^/]+\/sync$/.test(path);
-  const syncAll = method === "POST" && path === "/api/sync-all";
+  const syncAll = method === "POST" && (path === "/api/sync-all" || path === "/api/recipes/sync");
   if (syncOne || syncAll) {
     const { from, to } = await req.json();
     if (familyChanged(userFamily?.id ?? null)) return familyScopeInvalid();
@@ -514,34 +515,46 @@ async function handleRequest(req: Request): Promise<Response> {
     const targetOwner = targetFamily ?? userId;
     return db.transaction(() => {
       const selected = syncOne
-        ? db.query(`SELECT * FROM recipes WHERE ${source} AND id = ?`).all(sourceOwner, path.split("/")[3])
-        : db.query(`SELECT * FROM recipes WHERE ${source}`).all(sourceOwner);
+        ? db.query<StoredRecipeRow, [string, string]>(`SELECT * FROM recipes WHERE ${source} AND id = ?`).all(sourceOwner, path.split("/")[3])
+        : db.query<StoredRecipeRow, [string]>(`SELECT * FROM recipes WHERE ${source}`).all(sourceOwner);
       if (syncOne && !selected.length) return json({ error: `${targetFamily ? "个人" : "家庭"}菜谱不存在或无权访问` }, 404);
-      let created = 0, updated = 0, lastId = "";
+      let created = 0, updated = 0, skipped = 0, lastId = "";
       const replacedImages: string[] = [];
-      for (const recipe of selected as any[]) {
-        const existing = db.query<{ id: string } & RecipeImageColumns, [string, string]>(
-          `SELECT id, image_id, image_ids FROM recipes WHERE name = ? AND ${target}`,
+      for (const recipe of selected) {
+        const existing = db.query<StoredRecipeRow, [string, string]>(
+          `SELECT * FROM recipes WHERE name = ? COLLATE NOCASE AND ${target}`,
         ).get(recipe.name, targetOwner);
+        if (existing && sameRecipeSyncContent(existing, recipe)) {
+          lastId = existing.id;
+          skipped++;
+          continue;
+        }
+        const sourceCreator = recipe.creator_removed ? null
+          : recipe.created_by ?? (recipe.user_id && getAccount(recipe.user_id) ? recipe.user_id : null);
         const imageIds = storedRecipeImageIds(recipe);
         const content = [recipe.tags, recipe.ingredients, recipe.steps, recipe.notes, recipe.source, recipe.rating, imageIds[0] ?? "", JSON.stringify(imageIds)];
         const now = new Date().toISOString();
         if (existing) {
           replacedImages.push(...recipeImageCandidates(existing));
-          db.query(`UPDATE recipes SET tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, image_id=?, image_ids=?, updated_at=?, updated_by=? WHERE id=?`)
-            .run(...content, now, userId, existing.id);
+          db.query(`UPDATE recipes SET tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, image_id=?, image_ids=?,
+            created_by=COALESCE(created_by, ?), updated_at=?, updated_by=? WHERE id=?`)
+            .run(...content, existing.creator_removed ? null : sourceCreator, now, userId, existing.id);
           lastId = existing.id;
           updated++;
         } else {
           lastId = randomUUID();
-          db.query(`INSERT INTO recipes (id, user_id, family_id, name, tags, ingredients, steps, notes, source, rating, image_id, image_ids, cooked_dates, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
-            .run(lastId, userId, targetFamily, recipe.name, ...content, now, now);
+          const creatorId = recipe.creator_removed ? null : (sourceCreator ?? userId);
+          db.query(`INSERT INTO recipes (id, user_id, family_id, created_by, creator_removed, updated_by, name, tags,
+            ingredients, steps, notes, source, rating, image_id, image_ids, cooked_dates, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
+            .run(lastId, userId, targetFamily, creatorId, recipe.creator_removed, recipe.updated_by, recipe.name, ...content, now, now);
           created++;
         }
       }
       reclaimRecipeImages(db, replacedImages);
-      return syncOne ? json({ id: lastId, updated: !!updated }) : json({ synced: created, updated, skipped: 0 });
+      return syncOne
+        ? json({ id: lastId, updated: updated > 0, skipped: skipped > 0 })
+        : json({ synced: created, updated, skipped });
     }).immediate();
   }
 
@@ -572,7 +585,7 @@ async function handleRequest(req: Request): Promise<Response> {
   };
   const scopedRecipes = `SELECT r.*, COALESCE(creator.username, '') AS addedBy, COALESCE(editor.username, '') AS updatedBy
     FROM recipes r
-    LEFT JOIN users creator ON creator.id = r.user_id
+    LEFT JOIN users creator ON r.creator_removed = 0 AND creator.id = COALESCE(r.created_by, r.user_id)
     LEFT JOIN users editor ON editor.id = r.updated_by
     WHERE r.${filterCol} = ?${familyId ? "" : " AND r.family_id IS NULL"}`;
   const readRecipe = (id: string) => {
@@ -740,15 +753,15 @@ async function handleRequest(req: Request): Promise<Response> {
         const imageId = imageIds[0] ?? "";
         if (belongsToScope) {
           replacedImages.push(...recipeImageCandidates(existing));
-          db.query(`UPDATE recipes SET name=?, tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, cooked_dates=?, image_id=?, image_ids=?, updated_at=? WHERE id=?`)
+          db.query(`UPDATE recipes SET name=?, tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, cooked_dates=?, image_id=?, image_ids=?, updated_at=?, updated_by=? WHERE id=?`)
             .run(raw.name || "未命名菜谱", JSON.stringify(tags), JSON.stringify(ingredients),
               JSON.stringify(steps), raw.notes || "", raw.source || "manual", Number(raw.rating) || 0,
-              JSON.stringify(cookedDates), imageId, JSON.stringify(imageIds), now, id);
+              JSON.stringify(cookedDates), imageId, JSON.stringify(imageIds), now, userId, id);
           stats.recipesUpdated++;
         } else {
-          db.query(`INSERT INTO recipes (id, user_id, family_id, name, tags, ingredients, steps, notes, source, rating, cooked_dates, image_id, image_ids, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(id, userId, scope.familyId, raw.name || "未命名菜谱", JSON.stringify(tags), JSON.stringify(ingredients),
+          db.query(`INSERT INTO recipes (id, user_id, family_id, created_by, name, tags, ingredients, steps, notes, source, rating, cooked_dates, image_id, image_ids, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(id, userId, scope.familyId, userId, raw.name || "未命名菜谱", JSON.stringify(tags), JSON.stringify(ingredients),
               JSON.stringify(steps), raw.notes || "", raw.source || "manual", Number(raw.rating) || 0,
               JSON.stringify(cookedDates), imageId, JSON.stringify(imageIds), raw.created_at || now, now);
           stats.recipesCreated++;
@@ -1097,9 +1110,9 @@ async function handleRequest(req: Request): Promise<Response> {
       if (duplicate) return json({ error: `菜谱库中已存在「${recipe.name}」`, existingId: duplicate.id }, 409);
       if (imageIds.some(id => !recipeImageExists(db, id))) return json({ error: "菜品图片不存在，请重新上传" }, 400);
       const now = new Date().toISOString();
-      db.query(`INSERT INTO recipes (id, user_id, family_id, name, tags, ingredients, steps, notes, source, rating, cooked_dates, image_id, image_ids, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)`).run(
-        id, userId, scope.familyId, recipe.name, JSON.stringify(recipe.tags),
+      db.query(`INSERT INTO recipes (id, user_id, family_id, created_by, name, tags, ingredients, steps, notes, source, rating, cooked_dates, image_id, image_ids, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)`).run(
+        id, userId, scope.familyId, userId, recipe.name, JSON.stringify(recipe.tags),
         JSON.stringify(normalizeRecipeIngredients(recipe.ingredients)), JSON.stringify(recipe.steps),
         recipe.notes, recipe.source, recipe.rating, imageIds[0] ?? "", JSON.stringify(imageIds), now, now,
       );
@@ -1112,7 +1125,7 @@ async function handleRequest(req: Request): Promise<Response> {
     if (familyChanged()) return familyScopeInvalid();
     const parsed = validateRecipePayload(body);
     return db.transaction(() => {
-      const current = db.query<Omit<RecipeRow, "addedBy" | "updatedBy">, [string, string]>(
+      const current = db.query<StoredRecipeRow, [string, string]>(
         `SELECT * FROM recipes WHERE id = ? AND ${filterCol} = ?${extraWhere}`,
       ).get(id, ownerId);
       if (!current) return json({ error: "菜谱不存在" }, 404);
@@ -1124,9 +1137,10 @@ async function handleRequest(req: Request): Promise<Response> {
       if (duplicate) return json({ error: `菜谱库中已存在另一份「${recipe.name}」`, existingId: duplicate.id }, 409);
       const imageIds = recipe.imageIds ?? (recipe.imageId === undefined ? storedRecipeImageIds(current) : normalizeRecipeImageIds([recipe.imageId]));
       if (imageIds.some(id => !recipeImageExists(db, id))) return json({ error: "菜品图片不存在，请重新上传" }, 400);
-      db.query(`UPDATE recipes SET name=?, tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, image_id=?, image_ids=?, updated_at=?, updated_by=? WHERE id=? AND ${filterCol}=?${extraWhere}`)
+      db.query(`UPDATE recipes SET name=?, tags=?, ingredients=?, steps=?, notes=?, source=?, rating=?, image_id=?, image_ids=?, created_by=COALESCE(created_by, ?), updated_at=?, updated_by=? WHERE id=? AND ${filterCol}=?${extraWhere}`)
         .run(recipe.name, JSON.stringify(recipe.tags), JSON.stringify(normalizeRecipeIngredients(recipe.ingredients)),
           JSON.stringify(recipe.steps), recipe.notes, recipe.source, recipe.rating, imageIds[0] ?? "", JSON.stringify(imageIds),
+          !current.created_by && !current.creator_removed && current.user_id && getAccount(current.user_id) ? current.user_id : null,
           new Date().toISOString(), recipeContentChanged(current, recipe) ? userId : current.updated_by, id, ownerId);
       reclaimRecipeImages(db, recipeImageCandidates(current));
       return json({ ok: true, ...readRecipe(id) });

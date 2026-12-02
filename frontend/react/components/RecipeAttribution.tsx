@@ -1,4 +1,19 @@
+import type { Recipe, Scope } from "../types";
 import { Icon } from "./Icon";
+
+export function visibleRecipeContributors(
+  recipe: Pick<Recipe, "addedBy" | "updatedBy"> | undefined,
+  scope: Scope,
+  username: string,
+) {
+  const { addedBy = "", updatedBy = "" } = recipe ?? {};
+  if (scope === "family") return { creator: addedBy, editor: updatedBy };
+  if (!addedBy || addedBy === username) return { creator: "", editor: "" };
+  return {
+    creator: addedBy,
+    editor: updatedBy !== username && updatedBy !== addedBy ? updatedBy : "",
+  };
+}
 
 export function RecipeAttribution({
   name,

@@ -49,6 +49,7 @@ test("migrates legacy cooked_dates without modifying or duplicating them", () =>
   expect(secondRun.status, secondRun.stderr).toBe(0);
 
   const migrated = new Database(databasePath);
+  expect(migrated.query("SELECT created_by FROM recipes ORDER BY id").all()).toEqual([{ created_by: "legacy-user" }, { created_by: "legacy-user" }]);
   const rows = migrated.query("SELECT recipe_id, user_id, family_id, cooked_at FROM cook_history ORDER BY cooked_at").all() as any[];
   expect(rows).toHaveLength(3);
   expect(rows[0]).toMatchObject({ recipe_id: "legacy-personal", user_id: "legacy-user", family_id: null });

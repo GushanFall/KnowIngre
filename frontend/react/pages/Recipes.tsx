@@ -13,7 +13,10 @@ import { useFeedback } from "../feedback";
 import type { Recipe, Scope } from "../types";
 import { inventoryNameIndex, missingIngredients, relativeDate } from "../utils";
 import { RecipeArt } from "../components/RecipeArt";
-import { RecipeAttribution } from "../components/RecipeAttribution";
+import {
+  RecipeAttribution,
+  visibleRecipeContributors,
+} from "../components/RecipeAttribution";
 import { SavedRecipeRating } from "../components/StarRating";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
@@ -23,16 +26,23 @@ const RecipeCard = memo(function RecipeCard({
   inMenu,
   missing,
   scope,
+  username,
 }: {
   recipe: Recipe;
   inMenu: boolean;
   missing: number;
   scope: Scope;
+  username: string;
 }) {
   const actions = useKitchenActions();
   const { notify } = useFeedback();
   const titleId = useId();
-  const editor = recipe.updatedBy !== recipe.addedBy ? recipe.updatedBy : "";
+  const { creator, editor } = visibleRecipeContributors(
+    recipe,
+    scope,
+    username,
+  );
+  const distinctEditor = editor !== creator ? editor : "";
   return (
     <article className={`recipe-card${inMenu ? " in-menu" : ""}`}>
       <RecipeArt recipe={recipe} />
@@ -78,10 +88,12 @@ const RecipeCard = memo(function RecipeCard({
             : "还没做过"}
         </span>
       </div>
-      {scope === "family" && (recipe.addedBy || editor) ? (
+      {creator || distinctEditor ? (
         <div className="card-meta card-attribution-meta">
-          {recipe.addedBy ? <RecipeAttribution name={recipe.addedBy} /> : null}
-          {editor ? <RecipeAttribution name={editor} kind="edited" /> : null}
+          {creator ? <RecipeAttribution name={creator} /> : null}
+          {distinctEditor ? (
+            <RecipeAttribution name={distinctEditor} kind="edited" />
+          ) : null}
         </div>
       ) : null}
       <div className="card-footer">
@@ -101,10 +113,13 @@ const RecipeCard = memo(function RecipeCard({
             aria-label={`同步到${scope === "personal" ? "家庭" : "个人"}：${recipe.name}`}
             title="同步菜谱"
             onClick={async () => {
-              await actions.write(`/api/recipes/${recipe.id}/sync`, "POST", {
-                to: scope === "personal" ? "family" : "personal",
-              });
-              notify("菜谱已同步", "success");
+              const result = await actions.write<{ skipped: boolean }>(
+                `/api/recipes/${recipe.id}/sync`,
+                "POST",
+                { to: scope === "personal" ? "family" : "personal" },
+              );
+              if (result.skipped) notify("内容已是最新，无需同步", "info");
+              else notify("菜谱已同步", "success");
             }}
           >
             <Icon name="sync" />
@@ -127,7 +142,7 @@ const RecipeCard = memo(function RecipeCard({
     </article>
   );
 });
-export default function Recipes() {
+export default function Recipes({ username }: { username: string }) {
   const data = useData();
   const { state, actions } = useKitchen();
   const { confirm, notify } = useFeedback();
@@ -192,7 +207,7 @@ export default function Recipes() {
             if (
               !(await confirm({
                 title: "同步全部菜谱",
-                message: `会把当前菜谱同步到${state.scope === "personal" ? "家庭" : "个人"}菜谱库；同名菜谱按最新内容更新，做菜记录互不影响。`,
+                message: `会把当前菜谱同步到${state.scope === "personal" ? "家庭" : "个人"}菜谱库；同名且内容不同的菜谱会按当前菜谱覆盖，做菜记录互不影响。`,
                 confirmText: "同步",
               }))
             )
@@ -200,12 +215,13 @@ export default function Recipes() {
             const result = await actions.write<{
               synced: number;
               updated: number;
+              skipped: number;
             }>("/api/sync-all", "POST", {
               from: state.scope,
               to: state.scope === "personal" ? "family" : "personal",
             });
             notify(
-              `同步完成：新增 ${result.synced} 份，更新 ${result.updated} 份`,
+              `同步完成：新增 ${result.synced} 份，更新 ${result.updated} 份${result.skipped ? `，跳过 ${result.skipped} 份` : ""}`,
               "success",
             );
           }}
@@ -275,6 +291,7 @@ export default function Recipes() {
             inMenu={menuIds.has(recipe.id)}
             missing={missingById.get(recipe.id) ?? 0}
             scope={state.scope}
+            username={username}
           />
         ))}
         {hasMore ? (
