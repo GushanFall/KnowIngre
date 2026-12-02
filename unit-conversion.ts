@@ -74,6 +74,10 @@ const INGREDIENT_MATCH_BLOCKLIST = new Set([
 export function ingredientNamesMatch(recipeName: string, inventoryName: string): boolean {
   const recipeKey = normalizeIngredientKey(recipeName);
   const inventoryKey = normalizeIngredientKey(inventoryName);
+  return ingredientKeysMatch(recipeKey, inventoryKey);
+}
+
+export function ingredientKeysMatch(recipeKey: string, inventoryKey: string): boolean {
   if (!recipeKey || !inventoryKey) return false;
   if (recipeKey === inventoryKey) return true;
   if (INGREDIENT_MATCH_BLOCKLIST.has(`${recipeKey}|${inventoryKey}`)) return false;

@@ -2,8 +2,8 @@
 :root {
   --header-row-height: 3.5rem;
   --tab-row-height: 2.75rem;
-  --sticky-header-height: calc(var(--header-row-height) + var(--tab-row-height) + 2px + env(safe-area-inset-top));
-  --status-height: calc(2.25rem + env(safe-area-inset-bottom));
+  --sticky-header-height: calc(var(--header-row-height) + var(--tab-row-height) + 2px + var(--safe-top));
+  --status-height: calc(2.25rem + var(--safe-bottom));
   --chrome-surface: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
@@ -20,7 +20,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 100;
-  padding-top: env(safe-area-inset-top);
+  padding-top: var(--safe-top);
   box-shadow: var(--shadow-sm);
 }
 
@@ -32,6 +32,10 @@ body {
   backdrop-filter: blur(12px);
 }
 
+.app-header,
+.tab-bar {
+  padding-inline: var(--safe-left) var(--safe-right);
+}
 .app-header {
   border-bottom: 1px solid var(--border);
 }
@@ -191,15 +195,7 @@ body {
   max-width: 520px;
 }
 
-/* ===== Toolbar ===== */
-.toolbar {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 20px;
-  align-items: center;
-}
-
-/* Search */
+/* ===== Search ===== */
 .search-wrapper {
   flex: 1;
   position: relative;
@@ -393,9 +389,6 @@ body {
   opacity: 1;
   transform: translateX(0);
 }
-
-.star { color: var(--gold); display: inline-flex; }
-.star-empty { color: var(--text-muted); display: inline-flex; }
 
 /* ===== Empty State ===== */
 .empty-state {
@@ -1663,7 +1656,7 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   flex: none;
   min-height: var(--status-height);
   border-top: 1px solid var(--border);
-  padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
+  padding: 0 max(8px, var(--safe-right)) var(--safe-bottom) max(8px, var(--safe-left));
   box-shadow: 0 -2px 10px rgba(30, 51, 42, 0.05);
   font-size: 0.78rem;
   line-height: 1.25;
@@ -1702,7 +1695,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
 }
 
 /* ===== Utility Classes (replacing inline styles) ===== */
-.flex-between { display: flex; align-items: center; justify-content: space-between; }
 .text-sm    { font-size: 0.85rem; }
 .text-muted { color: var(--text-muted-readable); }
 
@@ -1755,15 +1747,15 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
 
 /* ===== Responsive — Tablet & Mobile ===== */
 @media (max-width: 768px) {
-  :root { --sticky-header-height: calc(3rem + 1px + env(safe-area-inset-top)); }
+  :root { --sticky-header-height: calc(3rem + 1px + var(--safe-top)); }
   .workspace-header { display: contents; }
   .app-header {
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--safe-top);
     background: var(--surface);
   }
   .tab-bar {
     position: sticky;
-    top: env(safe-area-inset-top);
+    top: var(--safe-top);
     z-index: 100;
     background: var(--surface);
     background: var(--chrome-surface);
@@ -1777,7 +1769,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .content { padding: 20px 12px 40px; }
   .tab { padding: 12px 16px; font-size: 0.82rem; }
   .tab-bar-inner { padding: 0 12px; }
-  .toolbar { flex-direction: row; flex-wrap: wrap; gap: 8px; }
   .recipe-grid { grid-template-columns: 1fr; }
   .recipe-card { padding: 18px; }
   .inventory-layout { grid-template-columns: 1fr; gap: 20px; }
@@ -1816,8 +1807,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .recipe-card .card-name { font-size: 1rem; }
   .recipe-card .card-meta { font-size: 0.72rem; }
   .recipe-card .card-tags .tag { font-size: 0.65rem; padding: 2px 8px; }
-  .toolbar { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  .toolbar .btn { padding: 7px 12px; font-size: 0.78rem; height: 34px; }
   .match-card .match-name { font-size: 0.9rem; }
   .step-num { width: 24px; height: 24px; line-height: 24px; font-size: 0.7rem; }
   .tag-suggestions { gap: 4px; }
@@ -1831,7 +1820,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .done-item { padding: 10px; }
   .recipe-card .card-footer { flex-wrap: wrap; gap: 6px; }
   .recipe-card .card-footer .btn { font-size: 0.72rem; padding: 4px 10px; height: 30px; }
-  .inventory-left .toolbar { flex-wrap: wrap; }
   .status-bar { font-size: 0.72rem; }
   .search-input { padding: 9px 12px 9px 36px; }
   .tag-filter { font-size: 0.72rem; padding: 4px 10px; }
@@ -1843,7 +1831,7 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .history-rank-row { grid-template-columns: 17px minmax(75px, 110px) minmax(40px, 1fr) 34px; gap: 5px; }
   .kitchen-context-bar { padding: 8px 12px; }
   .kitchen-messages { padding: 14px 12px; }
-  .kitchen-composer-area { padding: 10px 10px max(12px, env(safe-area-inset-bottom)); }
+  .kitchen-composer-area { padding: 10px 10px 12px; }
 }
 
 /* ===== Responsive — Extra Small Phone ===== */
@@ -1857,9 +1845,6 @@ button.history-heat-cell:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0
   .content { padding: 10px 4px 28px; }
   .recipe-card { padding: 10px; }
   .recipe-card .card-name { font-size: 0.95rem; }
-  .toolbar { gap: 4px; }
-  .toolbar .btn { padding: 5px 10px; font-size: 0.74rem; height: 32px; }
-  .toolbar .btn .icon-sm { width: 12px; height: 12px; }
   .match-card { padding: 8px 10px; }
   .match-card .match-name { font-size: 0.82rem; }
   .match-card .match-badge { font-size: 0.6rem; padding: 2px 6px; }

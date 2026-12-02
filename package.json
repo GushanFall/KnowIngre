@@ -6,10 +6,11 @@
     "dev": "vite",
     "dev:server": "bun --watch server.ts",
     "build": "tsc --noEmit && vite build",
+    "pwa:icons": "bun run scripts/build-pwa-icons.ts",
     "kb:build": "bun run scripts/build-recipe-kb.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun run build && bun test",
-    "format:check": "prettier --check frontend/react vite.config.ts tsconfig.json backend/static.ts backend/recipe-kb.ts backend/recipe-rag*.ts scripts/build-recipe-kb.ts index.html login.html package.json"
+    "format:check": "prettier --check frontend/react vite.config.ts tsconfig.json backend/static*.ts backend/pwa.test.ts backend/http.ts backend/recipe-kb.ts backend/recipe-rag*.ts scripts/build-recipe-kb.ts scripts/build-pwa-icons.ts public/sw.js index.html login.html package.json"
   },
   "dependencies": {
     "react": "^19.3.1",

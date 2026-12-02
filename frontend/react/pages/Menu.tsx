@@ -1,6 +1,6 @@
 import { preloadInventoryDialog, preloadRecipeDialog } from "../dialog-loaders";
-import { useEffect, useState } from "react";
-import { useData, useKitchen } from "../data";
+import { memo, useEffect, useMemo, useState } from "react";
+import { useData, useKitchen, useKitchenActions } from "../data";
 import { useFeedback, errorMessage } from "../feedback";
 import type { CookPlan, Recipe, Tab } from "../types";
 import { relativeDate } from "../utils";
@@ -11,7 +11,6 @@ import {
   groupShoppingItems,
   type ShoppingItem,
 } from "../shopping";
-import { shoppingImage } from "../shopping-image";
 import { copyText } from "../download";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
@@ -39,49 +38,58 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
   const data = useData();
   const { state, actions } = useKitchen();
   const { confirm, notify } = useFeedback();
+  const recipes = useMemo(() => {
+    const byId = new Map(data.recipes.map((recipe) => [recipe.id, recipe]));
+    return data.todayMenu
+      .map((id) => byId.get(id))
+      .filter((recipe) => recipe !== undefined);
+  }, [data.recipes, data.todayMenu]);
+  const [retry, setRetry] = useState(0);
+  const previewInput = useMemo(
+    () => ({ recipeIds: data.todayMenu }),
+    [recipes, data.todayMenu, data.inventory, data.unitConversions, retry],
+  );
   const [preview, setPreview] = useState<{
-    key: string;
+    input: typeof previewInput;
     plan: CookPlan | null;
     error: string;
   } | null>(null);
-  const [retry, setRetry] = useState(0);
   const [greeting] = useState(
     () => greetings[Math.floor(Math.random() * greetings.length)],
   );
-  const recipes = data.todayMenu
-    .map((id) => data.recipes.find((recipe) => recipe.id === id))
-    .filter((recipe) => recipe !== undefined);
-  const key = JSON.stringify([
-    recipes,
-    data.todayMenu,
-    data.inventory,
-    data.unitConversions,
-    state.scope,
-    retry,
-  ]);
   useEffect(() => {
-    if (!data.todayMenu.length) return;
+    if (!previewInput.recipeIds.length) return;
     const controller = new AbortController();
     actions
       .request<CookPlan>("/api/cook-batch/preview", {
         method: "POST",
-        body: { recipeIds: data.todayMenu },
+        body: previewInput,
         signal: controller.signal,
       })
-      .then((plan) => setPreview({ key, plan, error: "" }))
+      .then((plan) => {
+        if (!controller.signal.aborted)
+          setPreview({ input: previewInput, plan, error: "" });
+      })
       .catch((error) => {
         if (!controller.signal.aborted)
-          setPreview({ key, plan: null, error: errorMessage(error) });
+          setPreview({
+            input: previewInput,
+            plan: null,
+            error: errorMessage(error),
+          });
       });
     return () => controller.abort();
-  }, [key, actions.request]);
-  const current = preview?.key === key ? preview : null;
-  const items = shoppingItems(recipes, current?.plan || null, !!current?.error);
+  }, [previewInput, actions.request]);
+  const current = preview?.input === previewInput ? preview : null;
+  const items = useMemo(
+    () => shoppingItems(recipes, current?.plan || null, !!current?.error),
+    [recipes, current],
+  );
   const {
     main: mainIngredients,
     seasonings,
     prepared,
-  } = groupShoppingItems(items);
+  } = useMemo(() => groupShoppingItems(items), [items]);
   const needsPurchase = (item: ShoppingItem) =>
     ["missing", "short"].includes(item.readiness.status);
   const seasoningPurchase = seasonings.filter(needsPurchase).length;
@@ -277,7 +285,11 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
                   </AsyncButton>
                   <AsyncButton
                     className="btn btn-sm"
-                    onClick={() => shoppingImage(items, recipes)}
+                    onClick={async () => {
+                      const { shoppingImage } =
+                        await import("../shopping-image");
+                      await shoppingImage(items, recipes);
+                    }}
                   >
                     存为图片
                   </AsyncButton>
@@ -291,8 +303,8 @@ export default function Menu({ navigate }: { navigate: (tab: Tab) => void }) {
   );
 }
 
-function MealPlate({ recipe }: { recipe: Recipe }) {
-  const { actions } = useKitchen();
+const MealPlate = memo(function MealPlate({ recipe }: { recipe: Recipe }) {
+  const actions = useKitchenActions();
   const tags = [...new Set(recipe.tags)].slice(0, 2);
   return (
     <article className="meal-plate">
@@ -347,7 +359,7 @@ function MealPlate({ recipe }: { recipe: Recipe }) {
       </div>
     </article>
   );
-}
+});
 
 function PrepGroup({
   label,
@@ -420,7 +432,8 @@ function PrepItem({ item }: { item: ShoppingItem }) {
                 actions.open({ kind: "inventory", name: item.name })
               }
             >
-              + 入库
+              <Icon name="plus" />
+              <span>入库</span>
             </button>
           ) : readiness.inventoryId && ["short", "review"].includes(status) ? (
             <button
@@ -432,7 +445,8 @@ function PrepItem({ item }: { item: ShoppingItem }) {
                 actions.open({ kind: "inventory", id: readiness.inventoryId })
               }
             >
-              更新
+              <Icon name="sync" />
+              <span>更新</span>
             </button>
           ) : null}
         </div>

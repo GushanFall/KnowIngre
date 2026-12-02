@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 
 // ===== Database =====
 export const db = new Database(process.env.KNOWINGRE_DB_PATH || "data.db");
-db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
+db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON;");
 
 // Migration: add is_admin and family columns
 try { db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0"); } catch {}
@@ -127,6 +127,13 @@ db.exec(`
     legacy_key TEXT UNIQUE,
     created_at TEXT DEFAULT (datetime('now'))
   );
+  CREATE INDEX IF NOT EXISTS idx_recipes_user_id ON recipes(user_id);
+  CREATE INDEX IF NOT EXISTS idx_recipes_family_id ON recipes(family_id);
+  CREATE INDEX IF NOT EXISTS idx_inventory_user_id ON inventory(user_id);
+  CREATE INDEX IF NOT EXISTS idx_inventory_family_id ON inventory(family_id);
+  CREATE INDEX IF NOT EXISTS idx_today_menu_family_id ON today_menu(family_id);
+  CREATE INDEX IF NOT EXISTS idx_family_members_user_id ON family_members(user_id);
+  CREATE INDEX IF NOT EXISTS idx_unit_conversions_owner ON ingredient_unit_conversions(owner_type, owner_id);
   CREATE INDEX IF NOT EXISTS idx_cook_history_user_date ON cook_history(user_id, cooked_at);
   CREATE INDEX IF NOT EXISTS idx_cook_history_family_date ON cook_history(family_id, cooked_at);
   INSERT OR IGNORE INTO schema_migrations (version) VALUES ('2026-07-unit-conversions-v1');

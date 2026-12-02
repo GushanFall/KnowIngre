@@ -9,7 +9,7 @@ import {
   recipeImageExists, recipeImageIdPattern, recipeImageResponse, reclaimRecipeImages,
   storedRecipeImageIds, type RecipeImageColumns,
 } from "./backend/recipe-images";
-import { corsHeaders, json, ensureArray } from "./backend/http";
+import { compressJson, corsHeaders, json, ensureArray } from "./backend/http";
 import { serveStatic } from "./backend/static";
 import { normalizeRecipeIngredients } from "./backend/cooking";
 import { cookRecipes, CookingError } from "./backend/cook-actions";
@@ -251,6 +251,16 @@ const deleteMembers = db.transaction((actorId: string, ids: string[]) => {
 
 // ===== Router =====
 export async function handle(req: Request): Promise<Response> {
+  const response = await handleRequest(req);
+  const { pathname } = new URL(req.url);
+  if ((pathname === "/api" || pathname.startsWith("/api/")) &&
+      !/\bno-store\b/i.test(response.headers.get("Cache-Control") ?? "")) {
+    response.headers.set("Cache-Control", "no-store");
+  }
+  return compressJson(response, req.headers.get("Accept-Encoding"));
+}
+
+async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const method = req.method;
   const path = url.pathname;
@@ -259,7 +269,7 @@ export async function handle(req: Request): Promise<Response> {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
 
   // Static files
-  const st = serveStatic(path);
+  const st = serveStatic(path, req.headers.get("Accept-Encoding"));
   if (st) return st;
 
   // Auth routes
@@ -326,7 +336,6 @@ export async function handle(req: Request): Promise<Response> {
       "Content-Type": image.mime,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Cache-Control": "private, max-age=31536000, immutable",
       "Cross-Origin-Resource-Policy": "same-origin",
     } });
   }
@@ -554,6 +563,50 @@ export async function handle(req: Request): Promise<Response> {
   const readAiSettings = () => db.query<SavedAiSettings, [string]>(
     "SELECT base_url, api_key, model FROM settings WHERE user_id = ?",
   ).get(userId);
+  const readPublicSettings = () => {
+    const row = readAiSettings();
+    return row
+      ? { base_url: row.base_url, has_api_key: !!row.api_key, model: row.model }
+      : { base_url: "https://api.deepseek.com/v1", has_api_key: false, model: "deepseek-v4-flash" };
+  };
+  const readRecipes = (search = "", tag = "") => {
+    let rows = db.query(`SELECT * FROM recipes WHERE ${filterCol} = ?${extraWhere} ORDER BY updated_at DESC`).all(ownerId) as any[];
+    if (search) {
+      const s = search.toLowerCase();
+      rows = rows.filter(r =>
+        r.name.toLowerCase().includes(s) ||
+        JSON.parse(r.tags || "[]").some((t: string) => t.toLowerCase().includes(s)) ||
+        JSON.parse(r.ingredients || "[]").some((i: any) => i.name.toLowerCase().includes(s))
+      );
+    }
+    if (tag) {
+      rows = rows.filter(r => JSON.parse(r.tags || "[]").includes(tag));
+    }
+    const recipes = rows.map(row => ({ row, imageIds: storedRecipeImageIds(row) }));
+    const imageDates = loadRecipeImageDates(db, recipes.flatMap(({ imageIds }) => imageIds));
+    return recipes.map(({ row: r, imageIds }) => ({
+      ...r,
+      ...recipeImageResponse(imageIds, imageDates),
+      tags: JSON.parse(r.tags || "[]"),
+      ingredients: normalizeRecipeIngredients(JSON.parse(r.ingredients || "[]")),
+      steps: JSON.parse(r.steps || "[]"),
+      cookedDates: JSON.parse(r.cooked_dates || "[]"),
+    }));
+  };
+  const readInventory = () =>
+    db.query(`SELECT * FROM inventory WHERE ${filterCol} = ?${extraWhere} ORDER BY updated_at DESC`).all(ownerId);
+  const readTodayMenu = () =>
+    db.query<{ recipe_id: string }, [string]>(`
+      SELECT recipe_id, MAX(added_at) AS latest_added_at FROM today_menu
+      WHERE ${filterCol} = ?${extraWhere}
+      GROUP BY recipe_id ORDER BY latest_added_at DESC`).all(ownerId).map(row => row.recipe_id);
+  const readConversions = () => {
+    const owner = getConversionOwner(scope);
+    return db.query(`SELECT id, ingredient_key, ingredient_name, from_unit, to_unit, factor, updated_at
+      FROM ingredient_unit_conversions WHERE owner_type = ? AND owner_id = ?
+      ORDER BY ingredient_name, updated_at DESC`).all(owner.type, owner.id);
+  };
+
   if (method === "POST" && path === "/api/ai/models") {
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body) ||
@@ -589,11 +642,7 @@ export async function handle(req: Request): Promise<Response> {
       return json({ error: "无法连接 AI 服务，请检查 API 地址或稍后重试" }, 502);
     }
   }
-  if (method === "GET" && path === "/api/settings") {
-    const row = readAiSettings();
-    if (!row) return json({ base_url: "https://api.deepseek.com/v1", has_api_key: false, model: "deepseek-v4-flash" });
-    return json({ base_url: row.base_url, has_api_key: !!row.api_key, model: row.model });
-  }
+  if (method === "GET" && path === "/api/settings") return json(readPublicSettings());
   if (method === "PUT" && path === "/api/settings") {
     const { baseUrl, apiKey, model } = await req.json();
     if (familyChanged()) return familyScopeInvalid();
@@ -612,14 +661,7 @@ export async function handle(req: Request): Promise<Response> {
   // Per-ingredient conversions bridge otherwise incompatible dimensions,
   // for example "1个鸡蛋 = 55g". These rules are scoped just like recipes
   // and inventory so family data does not leak into personal data.
-  if (method === "GET" && path === "/api/unit-conversions") {
-    const conversionOwner = getConversionOwner(scope);
-    const rows = db.query(`SELECT id, ingredient_key, ingredient_name, from_unit, to_unit, factor, updated_at
-      FROM ingredient_unit_conversions
-      WHERE owner_type = ? AND owner_id = ?
-      ORDER BY ingredient_name, updated_at DESC`).all(conversionOwner.type, conversionOwner.id);
-    return json(rows);
-  }
+  if (method === "GET" && path === "/api/unit-conversions") return json(readConversions());
   if (method === "POST" && path === "/api/unit-conversions") {
     const body = await req.json().catch(() => ({}));
     if (familyChanged()) return familyScopeInvalid();
@@ -995,30 +1037,7 @@ export async function handle(req: Request): Promise<Response> {
 
   // Recipes
   if (method === "GET" && path === "/api/recipes") {
-    const search = url.searchParams.get("search") || "";
-    const tag = url.searchParams.get("tag") || "";
-    let rows = db.query(`SELECT * FROM recipes WHERE ${filterCol} = ?${extraWhere} ORDER BY updated_at DESC`).all(ownerId) as any[];
-    if (search) {
-      const s = search.toLowerCase();
-      rows = rows.filter(r =>
-        r.name.toLowerCase().includes(s) ||
-        JSON.parse(r.tags || "[]").some((t: string) => t.toLowerCase().includes(s)) ||
-        JSON.parse(r.ingredients || "[]").some((i: any) => i.name.toLowerCase().includes(s))
-      );
-    }
-    if (tag) {
-      rows = rows.filter(r => JSON.parse(r.tags || "[]").includes(tag));
-    }
-    const recipes = rows.map(row => ({ row, imageIds: storedRecipeImageIds(row) }));
-    const imageDates = loadRecipeImageDates(db, recipes.flatMap(({ imageIds }) => imageIds));
-    return json(recipes.map(({ row: r, imageIds }) => ({
-      ...r,
-      ...recipeImageResponse(imageIds, imageDates),
-      tags: JSON.parse(r.tags || "[]"),
-      ingredients: normalizeRecipeIngredients(JSON.parse(r.ingredients || "[]")),
-      steps: JSON.parse(r.steps || "[]"),
-      cookedDates: JSON.parse(r.cooked_dates || "[]"),
-    })));
+    return json(readRecipes(url.searchParams.get("search") || "", url.searchParams.get("tag") || ""));
   }
   const recipeRatingRoute = path.match(/^\/api\/recipes\/([^/]+)\/rating$/);
   if (method === "PATCH" && recipeRatingRoute) {
@@ -1119,10 +1138,7 @@ export async function handle(req: Request): Promise<Response> {
   }
 
   // Inventory
-  if (method === "GET" && path === "/api/inventory") {
-    const rows = db.query(`SELECT * FROM inventory WHERE ${filterCol} = ?${extraWhere} ORDER BY updated_at DESC`).all(ownerId) as any[];
-    return json(rows);
-  }
+  if (method === "GET" && path === "/api/inventory") return json(readInventory());
   if (method === "POST" && path === "/api/inventory") {
     const body = await req.json().catch(() => null);
     if (familyChanged()) return familyScopeInvalid();
@@ -1169,12 +1185,7 @@ export async function handle(req: Request): Promise<Response> {
   }
 
   // Today Menu
-  if (method === "GET" && path === "/api/menu") {
-    const rows = db.query(`SELECT recipe_id, MAX(added_at) AS latest_added_at FROM today_menu
-      WHERE ${filterCol} = ?${extraWhere}
-      GROUP BY recipe_id ORDER BY latest_added_at DESC`).all(ownerId) as any[];
-    return json(rows.map(r => r.recipe_id));
-  }
+  if (method === "GET" && path === "/api/menu") return json(readTodayMenu());
   if (method === "POST" && path.startsWith("/api/menu/")) {
     const recipeId = path.split("/")[3];
     const recipe = db.query(`SELECT id FROM recipes WHERE id=? AND ${filterCol}=?${extraWhere}`).get(recipeId, ownerId);
@@ -1229,13 +1240,15 @@ export async function handle(req: Request): Promise<Response> {
     createHistory();
     return json({ id, recipeId: recipe?.id || null, recipeName, cookedAt, notes }, 201);
   }
-  if (method === "GET" && path === "/api/history") {
+  if (method === "GET" && (path === "/api/history" || path === "/api/bootstrap")) {
+    const bootstrap = path === "/api/bootstrap";
+    const paramsFromUrl = bootstrap ? new URLSearchParams() : url.searchParams;
     const where = [scope.familyId ? "h.family_id = ?" : "h.user_id = ? AND h.family_id IS NULL"];
     const params: Array<string | number> = [ownerId];
-    const from = url.searchParams.get("from");
-    const to = url.searchParams.get("to");
-    const query = String(url.searchParams.get("q") || "").trim().slice(0, 100);
-    const recordsView = url.searchParams.get("view") === "records";
+    const from = paramsFromUrl.get("from");
+    const to = paramsFromUrl.get("to");
+    const query = String(paramsFromUrl.get("q") || "").trim().slice(0, 100);
+    const recordsView = paramsFromUrl.get("view") === "records";
     if (from) {
       if (Number.isNaN(Date.parse(from))) return json({ error: "开始日期格式不正确" }, 400);
       where.push("h.cooked_at >= ?");
@@ -1270,9 +1283,9 @@ export async function handle(req: Request): Promise<Response> {
     }));
 
     if (recordsView) {
-      const requestedPage = Number.parseInt(url.searchParams.get("page") || "1", 10);
-      const requestedPageSize = Number.parseInt(url.searchParams.get("pageSize") || "10", 10);
-      const requestedSort = String(url.searchParams.get("sort") || "newest");
+      const requestedPage = Number.parseInt(paramsFromUrl.get("page") || "1", 10);
+      const requestedPageSize = Number.parseInt(paramsFromUrl.get("pageSize") || "10", 10);
+      const requestedSort = String(paramsFromUrl.get("sort") || "newest");
       const sort = ["newest", "oldest", "name"].includes(requestedSort) ? requestedSort : "newest";
       const orderBy = sort === "oldest"
         ? "h.cooked_at ASC, h.created_at ASC"
@@ -1293,9 +1306,18 @@ export async function handle(req: Request): Promise<Response> {
       return json({ items: mapRows(rows), total, page, pageSize, totalPages, sort });
     }
 
-    const rows = db.query(`${selectSql}
-      ORDER BY h.cooked_at DESC, h.created_at DESC`).all(...params) as any[];
-    return json(mapRows(rows));
+    const readHistory = () => mapRows(db.query(`${selectSql}
+      ORDER BY h.cooked_at DESC, h.created_at DESC`).all(...params) as any[]);
+    if (!bootstrap) return json(readHistory());
+    const snapshot = db.transaction(() => ({
+      recipes: readRecipes(),
+      inventory: readInventory(),
+      todayMenu: readTodayMenu(),
+      unitConversions: readConversions(),
+      history: readHistory(),
+      settings: readPublicSettings(),
+    }))();
+    return json(snapshot);
   }
   if (method === "PATCH" && path.startsWith("/api/history/")) {
     const historyId = path.split("/")[3];

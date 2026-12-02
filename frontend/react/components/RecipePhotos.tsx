@@ -109,6 +109,7 @@ export function RecipePhotoFrame({
                     className="recipe-view-photo"
                     src={slide.url}
                     alt={name ? `${name}的成品照` : "成品照"}
+                    loading={position === index ? "eager" : "lazy"}
                     decoding="async"
                   />
                   {uploadedAt && slide.uploadedAt && (

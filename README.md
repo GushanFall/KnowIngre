@@ -146,6 +146,14 @@ AI 服务地址默认要求使用 HTTPS，且会阻止本机、私网和链路�
 JWT_SECRET='请替换为足够长的随机字符串' bun run server.ts
 ```
 
+## 安装到桌面或主屏幕
+
+公开部署使用 HTTPS，开发时可使用 `localhost`。Chrome 和 Edge 可从浏览器菜单安装，也可在出现安装入口时从「设置 → 数据与备份」安装。iPhone 或 iPad 在 Safari 中打开网站，选择「分享 → 添加到主屏幕」。
+
+断网时会显示重试页。菜谱、库存、账号和图片仍需联网读取，应用只在 Service Worker 中缓存带哈希的前端资源与公开安装图标。
+
+PNG 已纳入源码，`bun run build` 会一并发布。品牌图标更新后可用 `bun run pwa:icons` 重新生成。脚本使用 `rsvg-convert`，或回退到 macOS 自带的 `sips`。
+
 ## 离线菜谱参考库
 
 「AI 帮起草」和「厨房灵感」会按菜名或具体做法检索内置参考库。参考资料来自 [HowToCook](https://github.com/Anduin2017/HowToCook)（Unlicense，当前数据源版本 `58c1b9a`）。菜谱检索在服务端本地执行，无需向量库或在线检索服务。AI 回复仍使用设置中配置的服务。

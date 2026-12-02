@@ -36,7 +36,12 @@
   height: 100dvh;
   max-width: none;
   max-height: none;
-  padding: 24px;
+  --dialog-block-space: 24px;
+  --dialog-inline-space: 24px;
+  padding: max(var(--dialog-block-space), var(--safe-top))
+    max(var(--dialog-inline-space), var(--safe-right))
+    max(var(--dialog-block-space), var(--safe-bottom))
+    max(var(--dialog-inline-space), var(--safe-left));
   border: 0;
   background: #1e332a66;
   transition: opacity 180ms var(--ease-enter);
@@ -152,7 +157,7 @@
 }
 @media (min-width: 769px) {
   :is(.history-records-overlay, .assistant-overlay) {
-    padding-inline: 16px;
+    --dialog-inline-space: 16px;
   }
 }
 .cook-dialog {
@@ -915,7 +920,7 @@
     min-height: 140px;
   }
   .react-dialog:has(> .settings-modal) {
-    padding-inline: 16px;
+    --dialog-inline-space: 16px;
   }
 }
 .modal.settings-modal {
@@ -986,7 +991,7 @@
 @media (max-width: 768px) {
   .modal.settings-modal {
     width: 100%;
-    height: min(580px, calc(100dvh - 24px));
+    height: min(760px, calc(100dvh - 24px));
   }
   .settings-layout {
     flex-direction: column;
@@ -994,22 +999,21 @@
   .settings-sidebar {
     flex: none;
     padding: 4px 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: visible;
     border-inline-end: 0;
     border-bottom: 1px solid var(--border);
-    scrollbar-width: thin;
   }
   .settings-tabs {
-    flex-direction: row;
-    width: max-content;
-    min-width: 100%;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
   .settings-tab {
-    flex: 1 0 auto;
     justify-content: center;
     gap: 5px;
-    padding-inline: 8px;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 4px;
   }
   .settings-panel {
     padding: 12px 16px 24px;
@@ -1032,6 +1036,18 @@
   }
   .settings-section .settings-member-tile > input {
     min-height: 0;
+  }
+}
+@media (max-width: 560px) {
+  .settings-tab {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 52px;
+    padding-inline: 2px;
+    font-size: clamp(0.68rem, 3.05vw, 0.82rem);
+  }
+  .settings-member-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 480px) {
@@ -1093,9 +1109,6 @@
     border: 0;
     border-radius: 0;
   }
-  .assistant-modal .modal-header {
-    padding-block-start: max(12px, env(safe-area-inset-top));
-  }
 }
 .app-load-screen {
   min-height: 100dvh;
@@ -1127,7 +1140,8 @@
 }
 @media (max-width: 768px) {
   .react-dialog {
-    padding: 12px;
+    --dialog-block-space: 12px;
+    --dialog-inline-space: 12px;
   }
   .modal {
     width: 96%;
@@ -1150,6 +1164,13 @@
     border: 0;
     border-radius: 0;
     --history-records-gutter: 12px;
+  }
+  :is(
+    .assistant-overlay > .assistant-modal,
+    .history-records-overlay > .history-records-modal
+  ) {
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom)
+      var(--safe-left);
   }
   .history-records-sticky {
     padding-block-start: 10px;
@@ -1203,7 +1224,7 @@
   }
   .cook-overlay[open] {
     align-items: flex-end;
-    padding: 0;
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   }
   .cook-overlay .cook-dialog {
     width: 100%;
@@ -1213,7 +1234,7 @@
   .cook-dialog > .react-modal-footer {
     flex-direction: column;
     align-items: stretch;
-    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    padding-bottom: max(14px, var(--safe-bottom));
   }
   .cook-dialog > .react-modal-footer .btn-primary {
     flex: 1;
@@ -1255,15 +1276,50 @@
   color: var(--danger);
 }
 
-@media (max-width: 768px) and (max-height: 520px) {
+@media (max-width: 640px), (max-width: 768px) and (max-height: 520px) {
   .history-records-modal .modal-body {
     overflow-y: auto;
   }
   .history-records-sticky,
   .history-records-scroll {
+    position: static;
     flex: none;
     overflow: visible;
     scrollbar-gutter: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .history-records-filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 8px;
+  }
+  .history-records-search {
+    grid-column: 1 / span 4;
+  }
+  .history-records-date {
+    grid-column: span 3;
+  }
+  .history-records-filter-actions {
+    grid-column: 5 / -1;
+    grid-row: 1;
+    gap: 4px;
+  }
+  .history-records-filter-actions .btn {
+    min-width: 44px;
+    padding-inline: 5px;
+  }
+  .history-records-view-options {
+    gap: 4px 8px;
+    margin-bottom: 2px;
+  }
+  .history-records-tools {
+    gap: 5px;
+  }
+  .history-records-tools .btn {
+    min-height: 44px;
   }
 }
 

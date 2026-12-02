@@ -1,10 +1,11 @@
 import { preloadInventoryDialog, preloadRecipeDialog } from "../dialog-loaders";
 import { normalizeIngredientKey } from "../../../unit-conversion";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useData, useKitchen } from "../data";
 import { useFeedback } from "../feedback";
 import {
   categories,
+  inventoryNameIndex,
   isLowStock,
   isPantry,
   isSeasoning,
@@ -28,15 +29,18 @@ export default function Inventory() {
   const [dismissed, setDismissed] = useState(
     () => sessionStorage.getItem("knowingre_low_dismissed") || "",
   );
-  const low = data.inventory.filter(isLowStock);
+  const low = useMemo(
+    () => data.inventory.filter(isLowStock),
+    [data.inventory],
+  );
   const lowKey = low
     .map((item) => item.id)
     .sort()
     .join(",");
+  const query = search.trim().toLowerCase();
   const filtered = data.inventory.filter(
     (item) =>
-      (!search ||
-        item.name.toLowerCase().includes(search.trim().toLowerCase())) &&
+      (!search || item.name.toLowerCase().includes(query)) &&
       (category === "low"
         ? isLowStock(item)
         : category === "调料"
@@ -45,38 +49,44 @@ export default function Inventory() {
             ? item.category === category
             : search || showSeasonings || !isPantry(item.category)),
   );
-  const seasoningCount = data.inventory.filter((item) =>
-    isPantry(item.category),
-  ).length;
-  const counts = Object.fromEntries(
-    categories.map((category) => [
-      category,
-      data.inventory.filter((item) =>
-        category === "调料"
-          ? isPantry(item.category)
-          : item.category === category,
-      ).length,
-    ]),
+  const counts = useMemo(() => {
+    const result = Object.fromEntries(
+      categories.map((category) => [category, 0]),
+    );
+    for (const item of data.inventory) {
+      const name = isPantry(item.category) ? "调料" : item.category;
+      if (Object.hasOwn(result, name)) result[name]++;
+    }
+    return result;
+  }, [data.inventory]);
+  const seasoningCount = counts["调料"];
+  const inventory = useMemo(
+    () => inventoryNameIndex(data.inventory),
+    [data.inventory],
   );
-  const matches = data.recipes
-    .map((recipe) => {
-      const missing = [
-        ...new Map(
-          missingIngredients(recipe, data.inventory).map((item) => [
-            normalizeIngredientKey(item.name),
-            item,
-          ]),
-        ).values(),
-      ];
-      return {
-        recipe,
-        count: missing.length,
-        missing: missing.filter((item) => !isSeasoning(item.name)),
-        seasonings: missing.filter((item) => isSeasoning(item.name)),
-      };
-    })
-    .filter(({ count }) => count <= 2)
-    .sort((a, b) => a.count - b.count);
+  const matches = useMemo(
+    () =>
+      data.recipes
+        .map((recipe) => {
+          const missing = [
+            ...new Map(
+              missingIngredients(recipe, inventory).map((item) => [
+                normalizeIngredientKey(item.name),
+                item,
+              ]),
+            ).values(),
+          ];
+          return {
+            recipe,
+            count: missing.length,
+            missing: missing.filter((item) => !isSeasoning(item.name)),
+            seasonings: missing.filter((item) => isSeasoning(item.name)),
+          };
+        })
+        .filter(({ count }) => count <= 2)
+        .sort((a, b) => a.count - b.count),
+    [data.recipes, inventory],
+  );
   const visibleMatches = expanded ? matches : matches.slice(0, 4);
   return (
     <section id="panel-inventory">

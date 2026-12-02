@@ -3,7 +3,7 @@ import {
   preloadHistoryRecordsDialog,
   preloadRecipeDialog,
 } from "../dialog-loaders";
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useMemo, useState, type CSSProperties } from "react";
 import { useData, useKitchen } from "../data";
 import type { HistoryEntry } from "../types";
 import { historyStreak, localDate } from "../utils";
@@ -18,8 +18,12 @@ const recentDateCount = 6;
 export default function History() {
   const data = useData();
   const { actions } = useKitchen();
-  const items = [...data.history].sort(
-    (a, b) => Date.parse(b.cookedAt) - Date.parse(a.cookedAt),
+  const items = useMemo(
+    () =>
+      [...data.history].sort(
+        (a, b) => Date.parse(b.cookedAt) - Date.parse(a.cookedAt),
+      ),
+    [data.history],
   );
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -27,68 +31,87 @@ export default function History() {
   const [selected, setSelected] = useState("");
   const [dateCount, setDateCount] = useState(recentDateCount);
   const dayDetailsId = useId();
-  const years = [
-    ...new Set([
-      now.getFullYear(),
-      ...items.map((item) => new Date(item.cookedAt).getFullYear()),
-    ]),
-  ].sort((a, b) => b - a);
-  const monthCount = items.filter((item) =>
-    localDate(item.cookedAt).startsWith(localDate().slice(0, 7)),
-  ).length;
-  const metrics = [
-    ["累计下厨", items.length, "次烹饪记录"],
-    [
-      "做过的菜",
-      new Set(items.map((item) => item.recipeId || item.recipeName)).size,
-      "道不同菜品",
-    ],
-    ["本月下厨", monthCount, `${now.getMonth() + 1} 月累计`],
-    ["连续下厨", historyStreak(items), "天"],
-  ];
-  const daily = new Map<string, number>();
-  const months = Array<number>(12).fill(0);
-  for (const item of items) {
-    const date = new Date(item.cookedAt);
-    if (date.getFullYear() === year) {
-      const key = localDate(date);
-      daily.set(key, (daily.get(key) || 0) + 1);
-      months[date.getMonth()]++;
+  const currentYear = now.getFullYear();
+  const today = localDate(now);
+  const month = today.slice(0, 7);
+  const years = useMemo(
+    () =>
+      [
+        ...new Set([
+          currentYear,
+          ...items.map((item) => new Date(item.cookedAt).getFullYear()),
+        ]),
+      ].sort((a, b) => b - a),
+    [items, currentYear],
+  );
+  const metrics = useMemo(
+    () =>
+      [
+        ["累计下厨", items.length, "次烹饪记录"],
+        [
+          "做过的菜",
+          new Set(items.map((item) => item.recipeId || item.recipeName)).size,
+          "道不同菜品",
+        ],
+        [
+          "本月下厨",
+          items.filter((item) => localDate(item.cookedAt).startsWith(month))
+            .length,
+          `${Number(month.slice(5))} 月累计`,
+        ],
+        ["连续下厨", historyStreak(items), "天"],
+      ] as const,
+    [items, month, today],
+  );
+  const { daily, months, recentDates } = useMemo(() => {
+    const daily = new Map<string, number>();
+    const months = Array<number>(12).fill(0);
+    for (const item of items) {
+      const date = new Date(item.cookedAt);
+      if (date.getFullYear() === year) {
+        const key = localDate(date);
+        daily.set(key, (daily.get(key) || 0) + 1);
+        months[date.getMonth()]++;
+      }
     }
-  }
+    return { daily, months, recentDates: [...daily.keys()].sort().reverse() };
+  }, [items, year]);
   const start = new Date(year, 0, 1);
   const days = Math.round((+new Date(year + 1, 0, 1) - +start) / 86400000);
   const weeks = Math.ceil((start.getDay() + days) / 7);
   const maxDay = Math.max(1, ...daily.values());
-  const recentDates = [...daily.keys()].sort().reverse();
-  const visible = items.filter(
-    (item) =>
-      range === "all" ||
-      (range === "year"
-        ? new Date(item.cookedAt).getFullYear() === now.getFullYear()
-        : Date.parse(item.cookedAt) >= +now - 30 * 86400000),
-  );
-  const ranking = new Map<
-    string,
-    { name: string; recipeId: string | null; count: number }
-  >();
-  const tags = new Map<string, number>();
-  for (const item of visible) {
-    const key = item.recipeId || item.recipeName;
-    const old = ranking.get(key) || {
-      name: item.recipeName,
-      recipeId: item.recipeId,
-      count: 0,
+  const cutoff = Math.floor(+now / 60000) * 60000 - 30 * 86400000;
+  const { ranked, tagCounts } = useMemo(() => {
+    const ranking = new Map<
+      string,
+      { name: string; recipeId: string | null; count: number }
+    >();
+    const tags = new Map<string, number>();
+    for (const item of items) {
+      if (
+        range === "year" &&
+        new Date(item.cookedAt).getFullYear() !== currentYear
+      )
+        continue;
+      if (range === "30" && Date.parse(item.cookedAt) < cutoff) continue;
+      const key = item.recipeId || item.recipeName;
+      const old = ranking.get(key) || {
+        name: item.recipeName,
+        recipeId: item.recipeId,
+        count: 0,
+      };
+      old.count++;
+      ranking.set(key, old);
+      for (const tag of item.recipeTags.length ? item.recipeTags : ["未分类"])
+        tags.set(tag, (tags.get(tag) || 0) + 1);
+    }
+    return {
+      ranked: [...ranking.values()]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 10),
+      tagCounts: [...tags].sort((a, b) => b[1] - a[1]).slice(0, 8),
     };
-    old.count++;
-    ranking.set(key, old);
-    for (const tag of item.recipeTags.length ? item.recipeTags : ["未分类"])
-      tags.set(tag, (tags.get(tag) || 0) + 1);
-  }
-  const ranked = [...ranking.values()]
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 10);
-  const tagCounts = [...tags].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [items, range, currentYear, cutoff]);
   const weekStyle = { "--history-weeks": weeks } as CSSProperties;
   return (
     <section id="panel-history">

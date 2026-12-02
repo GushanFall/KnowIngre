@@ -202,3 +202,30 @@ test("a failed refresh preserves the last snapshot and a post-write error surviv
     kitchenSnapshotReducer(retry, { type: "loaded", data }).error,
   ).toBeNull();
 });
+
+test("a bootstrap response preserves any newer independently refreshed slice", () => {
+  const data: KitchenData = {
+    recipes: [],
+    inventory: [],
+    todayMenu: ["old"],
+    unitConversions: [],
+    history: [],
+    settings: { baseUrl: "", hasApiKey: false, model: "" },
+  };
+  const ready = kitchenSnapshotReducer(initialKitchenSnapshot, {
+    type: "loaded",
+    data,
+  });
+  const patched = kitchenSnapshotReducer(ready, {
+    type: "patch",
+    data: { todayMenu: ["latest"] },
+  });
+  expect(patched.data?.recipes).toBe(data.recipes);
+  const refreshed = kitchenSnapshotReducer(patched, {
+    type: "loaded",
+    data: { ...data, settings: { ...data.settings, model: "new" } },
+    preserve: ["todayMenu"],
+  });
+  expect(refreshed.data?.todayMenu).toEqual(["latest"]);
+  expect(refreshed.data?.settings.model).toBe("new");
+});

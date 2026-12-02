@@ -16,18 +16,35 @@ import {
   streamAI,
   type RequestOptions,
 } from "./api";
-import type {
-  ActiveDialog,
-  Conversion,
-  HistoryEntry,
-  Inventory,
-  KitchenData,
-  Recipe,
-  Scope,
-} from "./types";
+import type { ActiveDialog, KitchenData, Scope } from "./types";
 import { errorMessage, useFeedback } from "./feedback";
 
 type RefreshKind = "refresh" | "after-write";
+const refreshSlices = ["recipes", "todayMenu", "settings"] as const;
+type RefreshSlice = (typeof refreshSlices)[number];
+type WireSettings = { base_url: string; has_api_key: boolean; model: string };
+type Bootstrap = Omit<KitchenData, "settings"> & { settings: WireSettings };
+
+function kitchenSettings(raw: WireSettings): KitchenData["settings"] {
+  return {
+    baseUrl: raw.base_url,
+    hasApiKey: raw.has_api_key,
+    model: raw.model,
+  };
+}
+
+function affectedSlice(path: string, method: string): RefreshSlice | null {
+  if (method === "PATCH" && /^\/api\/recipes\/[^/]+\/rating$/.test(path))
+    return "recipes";
+  if (
+    (method === "POST" || method === "DELETE") &&
+    /^\/api\/menu(?:\/[^/]+)?$/.test(path)
+  )
+    return "todayMenu";
+  if (method === "PUT" && path === "/api/settings") return "settings";
+  return null;
+}
+
 interface KitchenSnapshot {
   data: KitchenData | null;
   loading: boolean;
@@ -44,14 +61,29 @@ export function kitchenSnapshotReducer(
   state: KitchenSnapshot,
   action:
     | { type: "loading" }
-    | { type: "loaded"; data: KitchenData }
+    | { type: "loaded"; data: KitchenData; preserve?: RefreshSlice[] }
+    | { type: "patch"; data: Partial<Pick<KitchenData, RefreshSlice>> }
     | { type: "failed"; message: string; kind: RefreshKind },
 ): KitchenSnapshot {
   switch (action.type) {
     case "loading":
       return { ...state, loading: true };
-    case "loaded":
-      return { data: action.data, loading: false, error: null };
+    case "loaded": {
+      const previous = state.data;
+      if (!previous || !action.preserve?.length)
+        return { data: action.data, loading: false, error: null };
+      const data = { ...action.data };
+      if (action.preserve.includes("recipes")) data.recipes = previous.recipes;
+      if (action.preserve.includes("todayMenu"))
+        data.todayMenu = previous.todayMenu;
+      if (action.preserve.includes("settings"))
+        data.settings = previous.settings;
+      return { data, loading: false, error: null };
+    }
+    case "patch":
+      return state.data
+        ? { ...state, data: { ...state.data, ...action.data } }
+        : state;
     case "failed":
       return {
         ...state,
@@ -94,6 +126,14 @@ interface KitchenContextValue {
   };
 }
 const KitchenContext = createContext<KitchenContextValue | null>(null);
+const KitchenActionsContext = createContext<
+  KitchenContextValue["actions"] | null
+>(null);
+export function useKitchenActions() {
+  const actions = use(KitchenActionsContext);
+  if (!actions) throw new Error("KitchenProvider missing");
+  return actions;
+}
 export function useKitchen() {
   const value = use(KitchenContext);
   if (!value) throw new Error("KitchenProvider missing");
@@ -122,6 +162,13 @@ export function KitchenProvider({
   const invalid = useRef<ApiError | null>(null);
   const { notify } = useFeedback();
   const sequence = useRef(0);
+  const latestBootstrap = useRef(0);
+  const applied = useRef({
+    bootstrap: 0,
+    recipes: 0,
+    todayMenu: 0,
+    settings: 0,
+  });
 
   const scopedRequest = useCallback(
     async <T,>(path: string, send: (path: string) => Promise<T>) => {
@@ -162,33 +209,24 @@ export function KitchenProvider({
   const reload = useCallback(
     async (kind: RefreshKind = "refresh") => {
       const requestId = ++sequence.current;
+      latestBootstrap.current = requestId;
       dispatch({ type: "loading" });
       try {
-        const [recipes, inventory, todayMenu, unitConversions, history, raw] =
-          await Promise.all([
-            request<Recipe[]>("/api/recipes"),
-            request<Inventory[]>("/api/inventory"),
-            request<string[]>("/api/menu"),
-            request<Conversion[]>("/api/unit-conversions"),
-            request<HistoryEntry[]>("/api/history"),
-            api<{ base_url: string; has_api_key: boolean; model: string }>(
-              "/api/settings",
-            ),
-          ]);
+        const raw = await request<Bootstrap>("/api/bootstrap");
         const result: KitchenData = {
-          recipes,
-          inventory,
-          todayMenu,
-          unitConversions,
-          history,
-          settings: {
-            baseUrl: raw.base_url,
-            hasApiKey: raw.has_api_key,
-            model: raw.model,
-          },
+          ...raw,
+          settings: kitchenSettings(raw.settings),
         };
-        if (requestId === sequence.current)
-          dispatch({ type: "loaded", data: result });
+        if (requestId === latestBootstrap.current) {
+          applied.current.bootstrap = requestId;
+          dispatch({
+            type: "loaded",
+            data: result,
+            preserve: refreshSlices.filter(
+              (slice) => applied.current[slice] > requestId,
+            ),
+          });
+        }
         return result;
       } catch (error) {
         if (requestId === sequence.current) {
@@ -202,14 +240,42 @@ export function KitchenProvider({
   useEffect(() => {
     void reload().catch(() => {});
     return () => {
-      sequence.current++;
+      latestBootstrap.current = ++sequence.current;
     };
   }, [reload]);
   const write = useCallback(
     async <T,>(url: string, method: string, body?: unknown) => {
       const result = await request<T>(url, { method, body });
       try {
-        await reload("after-write");
+        const slice = affectedSlice(url, method);
+        if (!slice) {
+          await reload("after-write");
+        } else {
+          const requestId = ++sequence.current;
+          const patch =
+            slice === "recipes"
+              ? {
+                  recipes:
+                    await request<KitchenData["recipes"]>("/api/recipes"),
+                }
+              : slice === "todayMenu"
+                ? {
+                    todayMenu:
+                      await request<KitchenData["todayMenu"]>("/api/menu"),
+                  }
+                : {
+                    settings: kitchenSettings(
+                      await request<WireSettings>("/api/settings"),
+                    ),
+                  };
+          if (
+            requestId >
+            Math.max(applied.current.bootstrap, applied.current[slice])
+          ) {
+            applied.current[slice] = requestId;
+            dispatch({ type: "patch", data: patch });
+          }
+        }
       } catch {
         notify("操作已保存，但数据刷新失败。请重新加载，勿重复提交。", "error");
       }
@@ -241,7 +307,7 @@ export function KitchenProvider({
         actions,
       }}
     >
-      {children}
+      <KitchenActionsContext value={actions}>{children}</KitchenActionsContext>
     </KitchenContext>
   );
 }

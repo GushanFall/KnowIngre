@@ -6,6 +6,8 @@ import { api, getToken, TOKEN_KEY, USER_KEY } from "./api";
 import type { User } from "./types";
 import "./base.css";
 import "./login.css";
+import { registerPwa } from "./pwa";
+registerPwa();
 function Login() {
   const [inviteCode, setInviteCode] = useState(
     () => new URLSearchParams(location.search).get("invite")?.trim() ?? "",

@@ -430,6 +430,61 @@ describe("static assets", () => {
     expect(login.join("")).not.toContain(".react-dialog");
   });
 
+  test("publishes installation files and keeps the login alias isolated", async () => {
+    const get = (path: string, headers?: HeadersInit) => handle(new Request("http://localhost" + path, { headers }));
+    const manifestResponse = await get("/manifest.webmanifest");
+    expect(manifestResponse.status).toBe(200);
+    expect(manifestResponse.headers.get("Content-Type")).toBe("application/manifest+json; charset=utf-8");
+    expect(manifestResponse.headers.get("Cache-Control")).toBe("no-cache");
+    const manifest = await manifestResponse.json() as any;
+    expect(manifest).toMatchObject({
+      name: "知食分子 KnowIngre", short_name: "知食分子", start_url: "/", scope: "/",
+      display: "standalone", background_color: "#f7f8f5", theme_color: "#f7f8f5",
+    });
+    expect(manifest.icons).toEqual([
+      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ]);
+
+    const workerResponse = await get("/sw.js");
+    expect(workerResponse.status).toBe(200);
+    expect(workerResponse.headers.get("Content-Type")).toBe("application/javascript; charset=utf-8");
+    expect(workerResponse.headers.get("Cache-Control")).toBe("no-cache");
+    const worker = await workerResponse.text();
+    expect(worker).toMatch(/cachePrefix \+ "[a-f0-9]{16}"/);
+    for (const encoding of ["gzip", "br"]) {
+      const compressed = await get("/sw.js", { "Accept-Encoding": encoding });
+      expect(compressed.headers.get("Content-Encoding")).toBe(encoding);
+      expect(compressed.headers.get("Vary")).toBe("Accept-Encoding");
+    }
+    for (const [name, width] of [
+      ["icon-192.png", 192], ["icon-512.png", 512],
+      ["icon-maskable-512.png", 512], ["apple-touch-icon.png", 180],
+    ] as const) {
+      const response = await get("/icons/" + name, { "Accept-Encoding": "br, gzip" });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      expect(response.headers.get("Cache-Control")).toMatch(/public, max-age=\d+/);
+      expect(response.headers.has("Content-Encoding")).toBe(false);
+      const png = Buffer.from(await response.arrayBuffer());
+      expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(png.readUInt32BE(16)).toBe(width);
+      expect(png.readUInt32BE(20)).toBe(width);
+    }
+    for (const path of ["/", "/login", "/login.html"]) {
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain('rel="manifest" href="/manifest.webmanifest"');
+      expect(html).toContain('href="/icons/apple-touch-icon.png"');
+      expect(html).toContain("viewport-fit=cover");
+      if (path.startsWith("/login")) expect(html).not.toContain("/assets/app-");
+    }
+    expect((await get("/api/auth/registration-status")).headers.get("Cache-Control")).toBe("no-store");
+    expect((await get("/api/bootstrap")).headers.get("Cache-Control")).toBe("no-store");
+  });
+
   test("serves frontend modules while keeping database and backend files private", async () => {
     const manifest = JSON.parse(
       readFileSync(
@@ -473,6 +528,69 @@ describe("static assets", () => {
       }));
       expect(authenticated.status).toBe(404);
     }
+  });
+});
+
+describe("workspace bootstrap", () => {
+  test("requires authentication and returns the same six datasets for personal and family scopes", async () => {
+    const path = "/api/bootstrap";
+    expect((await request(path, "GET", undefined, "")).status).toBe(401);
+    const actor = await request("/api/auth/register", "POST", {
+      username: "首屏合并测试", password: "test1234",
+    }, "", "192.0.2.240");
+    const actorToken = actor.data.token;
+    const family = await request("/api/family/create", "POST", { name: "首屏测试家庭" }, actorToken);
+    expect(family.status).toBe(200);
+    const personal = "?scope=personal";
+    const shared = `?scope=family&familyId=${family.data.id}`;
+    for (const [suffix, title] of [[personal, "个人隔夜米饭"], [shared, "家庭隔夜米饭"]]) {
+      const saved = await request("/api/recipes" + suffix, "POST", {
+        name: title,
+        ingredients: [{ name: "隔夜米饭", amount: "200g" }],
+        steps: ["大火翻炒"],
+        notes: "好好开饭。".repeat(140),
+      }, actorToken);
+      expect(saved.status).toBe(200);
+      expect((await request(`/api/menu/${saved.data.id}${suffix}`, "POST", {}, actorToken)).status).toBe(200);
+      expect((await request("/api/inventory" + suffix, "POST", { name: title, amount: "1", unit: "份", category: "主食" }, actorToken)).status).toBe(200);
+      expect((await request("/api/history" + suffix, "POST", { recipeId: saved.data.id, cookedAt: "2026-02-14T11:00:00Z" }, actorToken)).status).toBe(201);
+      expect((await request("/api/unit-conversions" + suffix, "POST", { ingredientName: title, fromUnit: "个", toUnit: "g", factor: 55 }, actorToken)).status).toBe(200);
+    }
+    expect((await request("/api/settings", "PUT", { baseUrl: "https://ai.example.test/v1", apiKey: "bootstrap-private-key", model: "test-model" }, actorToken)).status).toBe(200);
+
+    for (const [suffix, title] of [[personal, "个人隔夜米饭"], [shared, "家庭隔夜米饭"]]) {
+      const current = await request(path + suffix, "GET", undefined, actorToken);
+      expect(current.status).toBe(200);
+      for (const [key, endpoint] of [
+        ["recipes", "recipes"], ["inventory", "inventory"], ["todayMenu", "menu"],
+        ["unitConversions", "unit-conversions"], ["history", "history"], ["settings", "settings"],
+      ]) {
+        expect(current.data[key]).toEqual((await request(`/api/${endpoint}${suffix}`, "GET", undefined, actorToken)).data);
+      }
+      expect(current.data.recipes.map((recipe: any) => recipe.name)).toEqual([title]);
+      expect(current.data.settings).toEqual({ base_url: "https://ai.example.test/v1", has_api_key: true, model: "test-model" });
+
+      const headers = { Authorization: `Bearer ${actorToken}` };
+      const compressed = await handle(new Request(`http://localhost${path}${suffix}`, {
+        headers: { ...headers, "Accept-Encoding": "gzip, br" },
+      }));
+      expect(compressed.headers.get("Content-Encoding")).toBe("gzip");
+      expect(compressed.headers.get("Vary")).toBe("Accept-Encoding");
+      const encoded = await compressed.bytes();
+      expect(encoded.length).toBeLessThan(Buffer.byteLength(JSON.stringify(current.data)));
+      expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(encoded)))).toEqual(current.data);
+      const identity = await handle(new Request(`http://localhost${path}${suffix}`, {
+        headers: { ...headers, "Accept-Encoding": "br, gzip;q=0" },
+      }));
+      expect(identity.headers.has("Content-Encoding")).toBe(false);
+      expect(identity.headers.get("Vary")).toBe("Accept-Encoding");
+      expect(await identity.json()).toEqual(current.data);
+    }
+    expect((await request(path + shared)).status).toBe(409);
+    const small = await handle(new Request("http://localhost/api/settings", {
+      headers: { Authorization: `Bearer ${actorToken}`, "Accept-Encoding": "gzip" },
+    }));
+    expect(small.headers.has("Content-Encoding")).toBe(false);
   });
 });
 
@@ -1285,7 +1403,7 @@ describe("recipe photos", () => {
       expect(image.headers.get("content-type")).toBe(mime);
       expect(image.headers.get("x-content-type-options")).toBe("nosniff");
       expect(image.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
-      expect(image.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+      expect(image.headers.get("cache-control")).toBe("no-store");
       expect(Buffer.from(await image.arrayBuffer()).equals(data)).toBe(true);
     }
     expect((await get(`${path}/invalid`)).status).toBe(404);
@@ -1494,7 +1612,7 @@ describe("offline recipe references in AI routes", () => {
       messages: Array<{ role: string; content: string }>;
     };
     const captured: UpstreamRequest[] = [];
-    const mockText = '{"name":"测试菜谱"}';
+    const mockText = JSON.stringify({ name: "测试菜谱", notes: "说明".repeat(600) });
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -1524,15 +1642,17 @@ describe("offline recipe references in AI routes", () => {
       async function generate(dishName: string, stream = false) {
         const response = await handle(new Request(`http://localhost/api/ai/generate-recipe${stream ? "?stream=1" : ""}`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${actorToken}`, "Content-Type": "application/json" },
+          headers: { Authorization: `Bearer ${actorToken}`, "Content-Type": "application/json", "Accept-Encoding": "gzip, br" },
           body: JSON.stringify({ dishName }),
         }));
         expect(response.status).toBe(200);
         if (stream) {
           expect(response.headers.get("Content-Type")).toContain("text/event-stream");
+          expect(response.headers.has("Content-Encoding")).toBe(false);
           expect(await response.text()).toContain("data: [DONE]");
         } else {
-          expect(await response.json()).toEqual({ content: mockText });
+          expect(response.headers.get("Content-Encoding")).toBe("gzip");
+          expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await response.bytes())))).toEqual({ content: mockText });
         }
         return { headers: response.headers, upstream: captured.at(-1)! };
       }

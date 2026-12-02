@@ -1,5 +1,5 @@
 import {
-  ingredientNamesMatch,
+  ingredientKeysMatch,
   normalizeIngredientKey,
 } from "../../unit-conversion";
 import type { HistoryEntry, Inventory, Recipe } from "./types";
@@ -39,17 +39,61 @@ export const presetTags = [
 ];
 export const isPantry = (category: string) =>
   ["调料", "调味料", "调味品"].includes(category);
-export function findInventory(name: string, inventory: Inventory[]) {
-  return (
-    inventory.find(
-      (item) =>
-        normalizeIngredientKey(item.name) === normalizeIngredientKey(name),
-    ) || inventory.find((item) => ingredientNamesMatch(name, item.name))
+export function inventoryNameIndex(inventory: Inventory[]) {
+  const exact = new Set(
+    inventory.map((item) => normalizeIngredientKey(item.name)),
   );
+  const endings = new Map<string, Set<string>>();
+  const bigrams = new Map<string, Set<string>>();
+  const cache = new Map<string, boolean>();
+
+  function add(index: Map<string, Set<string>>, token: string, key: string) {
+    let bucket = index.get(token);
+    if (!bucket) index.set(token, (bucket = new Set()));
+    bucket.add(key);
+  }
+  for (const key of exact) {
+    add(endings, key.slice(-1), key);
+    for (let i = 0; i + 1 < key.length; i++)
+      add(bigrams, key.slice(i, i + 2), key);
+  }
+
+  return {
+    has(name: string) {
+      const key = normalizeIngredientKey(name);
+      if (exact.has(key)) return true;
+      const match = cache.get(key);
+      if (match !== undefined) return match;
+
+      // Substring matches share a bigram. One-character matches only apply
+      // at the end of the longer name, subject to the same cooking rules.
+      const suffix = key.slice(-1);
+      const candidates = new Set(
+        key.length === 1
+          ? endings.get(suffix)
+          : exact.has(suffix)
+            ? [suffix]
+            : [],
+      );
+      for (let i = 0; i + 1 < key.length; i++) {
+        for (const candidate of bigrams.get(key.slice(i, i + 2)) ?? [])
+          candidates.add(candidate);
+      }
+      const found = [...candidates].some((candidate) =>
+        ingredientKeysMatch(key, candidate),
+      );
+      cache.set(key, found);
+      return found;
+    },
+  };
 }
-export function missingIngredients(recipe: Recipe, inventory: Inventory[]) {
+
+export function missingIngredients(
+  recipe: Recipe,
+  inventory: ReturnType<typeof inventoryNameIndex>,
+) {
   return recipe.ingredients.filter(
-    (item) => !item.optional && !findInventory(item.name, inventory),
+    (item) => !item.optional && !inventory.has(item.name),
   );
 }
 export function isLowStock(item: Inventory) {

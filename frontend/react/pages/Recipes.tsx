@@ -1,20 +1,35 @@
 import { preloadRecipeDialog } from "../dialog-loaders";
-import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
-import { useData, useKitchen } from "../data";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useData, useKitchen, useKitchenActions } from "../data";
 import { useFeedback } from "../feedback";
-import type { Recipe } from "../types";
-import { missingIngredients, relativeDate } from "../utils";
+import type { Recipe, Scope } from "../types";
+import { inventoryNameIndex, missingIngredients, relativeDate } from "../utils";
 import { RecipeArt } from "../components/RecipeArt";
 import { SavedRecipeRating } from "../components/StarRating";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
 import { AsyncButton, EmptyState, PageHeader } from "../components/Controls";
-function RecipeCard({ recipe }: { recipe: Recipe }) {
-  const data = useData();
-  const { state, actions } = useKitchen();
+const RecipeCard = memo(function RecipeCard({
+  recipe,
+  inMenu,
+  missing,
+  scope,
+}: {
+  recipe: Recipe;
+  inMenu: boolean;
+  missing: number;
+  scope: Scope;
+}) {
+  const actions = useKitchenActions();
   const { notify } = useFeedback();
-  const inMenu = data.todayMenu.includes(recipe.id);
-  const missing = missingIngredients(recipe, data.inventory).length;
   const titleId = useId();
   return (
     <article className={`recipe-card${inMenu ? " in-menu" : ""}`}>
@@ -75,11 +90,11 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
         <div className="inline-actions">
           <AsyncButton
             className="btn btn-xs recipe-sync"
-            aria-label={`同步到${state.scope === "personal" ? "家庭" : "个人"}：${recipe.name}`}
+            aria-label={`同步到${scope === "personal" ? "家庭" : "个人"}：${recipe.name}`}
             title="同步菜谱"
             onClick={async () => {
               await actions.write(`/api/recipes/${recipe.id}/sync`, "POST", {
-                to: state.scope === "personal" ? "family" : "personal",
+                to: scope === "personal" ? "family" : "personal",
               });
               notify("菜谱已同步", "success");
             }}
@@ -103,11 +118,26 @@ function RecipeCard({ recipe }: { recipe: Recipe }) {
       </div>
     </article>
   );
-}
+});
 export default function Recipes() {
   const data = useData();
   const { state, actions } = useKitchen();
   const { confirm, notify } = useFeedback();
+  const inventory = useMemo(
+    () => inventoryNameIndex(data.inventory),
+    [data.inventory],
+  );
+  const missingById = useMemo(
+    () =>
+      new Map(
+        data.recipes.map((recipe) => [
+          recipe.id,
+          missingIngredients(recipe, inventory).length,
+        ]),
+      ),
+    [data.recipes, inventory],
+  );
+  const menuIds = useMemo(() => new Set(data.todayMenu), [data.todayMenu]);
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
   const [limit, setLimit] = useState(40);
@@ -231,7 +261,13 @@ export default function Recipes() {
       </div>
       <div id="recipeGrid" className="recipe-grid">
         {recipes.slice(0, limit).map((recipe) => (
-          <RecipeCard key={recipe.id} recipe={recipe} />
+          <RecipeCard
+            key={recipe.id}
+            recipe={recipe}
+            inMenu={menuIds.has(recipe.id)}
+            missing={missingById.get(recipe.id) ?? 0}
+            scope={state.scope}
+          />
         ))}
         {hasMore ? (
           <div ref={sentinel} className="recipe-load-more">

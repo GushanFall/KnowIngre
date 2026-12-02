@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -12,6 +13,7 @@ import { errorMessage, useFeedback } from "../feedback";
 import type { FamilyInfo, Scope, User } from "../types";
 import { copyText, downloadBlob, downloadDatabaseBackup } from "../download";
 import { localDate } from "../utils";
+import { installPwa, pwaInstallState, subscribePwaInstall } from "../pwa";
 import { Modal } from "../components/Modal";
 import { Icon, type IconName } from "../components/Icon";
 import {
@@ -701,10 +703,34 @@ function DataSettings({ user, guard }: { user: User; guard: DraftGuard }) {
           ))}
         </SettingsSection>
       ) : null}
+      <InstallSettings />
       {error ? <ErrorNotice message={error} /> : null}
     </>
   );
 }
+function InstallSettings() {
+  const install = useSyncExternalStore(subscribePwaInstall, pwaInstallState);
+  if (!install) return null;
+  return (
+    <SettingsSection
+      title="安装到桌面或主屏幕"
+      description={
+        install === "standalone"
+          ? "已以应用模式运行。"
+          : install === "safari"
+            ? "在 Safari 底部点击分享，再选择「添加到主屏幕」。"
+            : "从桌面或主屏幕直接打开知食分子。"
+      }
+    >
+      {install === "prompt" ? (
+        <AsyncButton className="btn" onClick={installPwa}>
+          安装应用
+        </AsyncButton>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 function PasswordSettings({ guard }: { guard: DraftGuard }) {
   const { notify } = useFeedback();
   const [oldPassword, setOldPassword] = useState("");
