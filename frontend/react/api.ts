@@ -63,11 +63,23 @@ export async function api<T>(
 ): Promise<T> {
   return (await apiResponse(path, options)).json();
 }
+export function decodeRecipeReferences(header: string | null): string[] {
+  return (header ?? "").split(",").flatMap((value) => {
+    try {
+      const name = decodeURIComponent(value).trim();
+      return name ? [name] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export async function streamAI(
   path: string,
   body: unknown,
   signal: AbortSignal,
   onProgress: (text: string) => void,
+  onReferences?: (names: string[]) => void,
 ) {
   const url = new URL(path, location.origin);
   url.searchParams.set("stream", "1");
@@ -77,6 +89,9 @@ export async function streamAI(
     signal,
   });
   if (!response.body) throw new Error("AI 返回内容为空");
+  onReferences?.(
+    decodeRecipeReferences(response.headers.get("X-KnowIngre-Rag-Refs")),
+  );
   return readAIStream(response.body, signal, onProgress);
 }
 

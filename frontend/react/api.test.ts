@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { conversationPayload, readAIStream } from "./api";
+import {
+  conversationPayload,
+  decodeRecipeReferences,
+  readAIStream,
+} from "./api";
 import type { ChatTurn } from "./types";
 
 function stream(...parts: string[]) {
@@ -56,4 +60,17 @@ test("chat context contains only complete question-and-answer pairs", () => {
     { role: "user", content: "成功提问" },
     { role: "assistant", content: "完整回复" },
   ]);
+});
+
+test("decodes recipe reference headers and ignores malformed entries", () => {
+  expect(decodeRecipeReferences(null)).toEqual([]);
+  expect(
+    decodeRecipeReferences(
+      [
+        `%0`,
+        encodeURIComponent("麻婆, 豆腐"),
+        encodeURIComponent("可乐鸡翅"),
+      ].join(","),
+    ),
+  ).toEqual(["麻婆, 豆腐", "可乐鸡翅"]);
 });

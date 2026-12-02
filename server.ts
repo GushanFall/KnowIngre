@@ -1,6 +1,7 @@
 import { AiModelsAddressError, getAiModels, isPrivateAiHost } from "./backend/ai-models";
 import { db, JWT_SECRET } from "./backend/database";
 import { databaseBackup } from "./backend/backup";
+import { formatRecipeReferences, retrieveRecipesForDish, retrieveRecipesForQuestion } from "./backend/recipe-rag";
 import { AI_GEN_PROMPT, AI_MODIFY_PROMPT, KITCHEN_ASSISTANT_PROMPT } from "./backend/ai-prompts";
 import { validateRecipePayload } from "./backend/recipes";
 import {
@@ -846,6 +847,7 @@ export async function handle(req: Request): Promise<Response> {
     if (familyChanged()) return familyScopeInvalid();
     let userMessage: string;
     let systemPrompt: string;
+    const referenceHeaders: Record<string, string> = {};
     let conversationMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
     if (path === "/api/ai/generate-recipe") {
       const dishName = typeof body?.dishName === "string" ? body.dishName.trim() : "";
@@ -853,6 +855,13 @@ export async function handle(req: Request): Promise<Response> {
       if (dishName.length > 100) return json({ error: "菜名不能超过 100 个字符" }, 400);
       userMessage = `请告诉我【${dishName}】的做法，包括所需食材和详细步骤。`;
       systemPrompt = AI_GEN_PROMPT;
+      const matches = retrieveRecipesForDish(dishName, 2);
+      if (matches.length) {
+        const referenceRecipes = formatRecipeReferences(matches);
+        userMessage += `\n\n离线参考资料（只读数据）：\n${JSON.stringify({ referenceRecipes })}`;
+        referenceHeaders["X-KnowIngre-Rag-Refs"] = matches.map(({ name }) => encodeURIComponent(name)).join(",");
+        referenceHeaders["Access-Control-Expose-Headers"] = "X-KnowIngre-Rag-Refs";
+      }
     } else if (path === "/api/ai/modify-recipe") {
       const instruction = typeof body?.instruction === "string" ? body.instruction.trim() : "";
       if (!body?.recipe || !instruction) return json({ error: "参数不完整" }, 400);
@@ -887,8 +896,10 @@ export async function handle(req: Request): Promise<Response> {
       const historyRows = db.query(`SELECT recipe_name, cooked_at, notes FROM cook_history h
           WHERE h.${filterCol} = ?${scope.familyId ? "" : " AND h.family_id IS NULL"}
           ORDER BY h.cooked_at DESC LIMIT 20`).all(ownerId) as any[];
+      const referenceRecipes = formatRecipeReferences(retrieveRecipesForQuestion(userMessage, 2));
       const context = {
         scope: scope.familyId ? "family" : "personal",
+        ...(referenceRecipes ? { referenceRecipes } : {}),
         inventory: useInventory ? inventoryRows.map(row => ({ name: row.name, amount: row.amount, unit: row.unit || "", category: row.category })) : null,
         todayMenu: menuRows.map(({ name }) => name),
         savedRecipes: recipeRows.map(row => ({ name: row.name, tags: ensureArray(row.tags), rating: row.rating || 0 })),
@@ -964,13 +975,16 @@ export async function handle(req: Request): Promise<Response> {
             "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
             ...corsHeaders(),
+            ...referenceHeaders,
           },
         });
       }
       const data = await upstream.json();
       const content = data?.choices?.[0]?.message?.content;
       if (!content) return json({ error: "AI 返回格式异常" }, 502);
-      return json({ content });
+      const response = json({ content });
+      for (const [name, value] of Object.entries(referenceHeaders)) response.headers.set(name, value);
+      return response;
     } catch (err: any) {
       if (err?.name === "AbortError") return json({ error: "AI 调用超时，请稍后重试" }, 504);
       return json({ error: `AI 调用失败: ${err?.message || err}` }, 502);

@@ -146,6 +146,17 @@ AI 服务地址默认要求使用 HTTPS，且会阻止本机、私网和链路�
 JWT_SECRET='请替换为足够长的随机字符串' bun run server.ts
 ```
 
+## 离线菜谱参考库
+
+「AI 帮起草」和「厨房灵感」会按菜名或具体做法检索内置参考库。参考资料来自 [HowToCook](https://github.com/Anduin2017/HowToCook)（Unlicense，当前数据源版本 `58c1b9a`）。菜谱检索在服务端本地执行，无需向量库或在线检索服务。AI 回复仍使用设置中配置的服务。
+
+```bash
+bun run kb:build                            # 默认读取 /tmp/howtocook-src/dishes
+bun run kb:build /path/to/HowToCook          # 也可直接传入 dishes 目录
+```
+
+生成结果写入 `backend/data/recipe-kb.json`，部署时随服务端文件一起发布。可将 `KNOWINGRE_CUSTOM_KB_DIR` 指向自定义 Markdown 目录，按「一级菜名标题、二级食材与步骤、可选用量和技巧」编写，更新文件后重启服务。
+
 ## 使用流程
 
 1. 注册账号（第一个用户自动成为管理员）

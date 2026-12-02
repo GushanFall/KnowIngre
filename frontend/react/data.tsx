@@ -153,8 +153,10 @@ export function KitchenProvider({
     [scopedRequest],
   );
   const stream = useCallback<typeof streamAI>(
-    (path, body, signal, onProgress) =>
-      scopedRequest(path, (url) => streamAI(url, body, signal, onProgress)),
+    (path, body, signal, onProgress, onReferences) =>
+      scopedRequest(path, (url) =>
+        streamAI(url, body, signal, onProgress, onReferences),
+      ),
     [scopedRequest],
   );
   const reload = useCallback(

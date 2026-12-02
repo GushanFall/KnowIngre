@@ -235,6 +235,7 @@ export default function RecipeDialog({ id }: { id?: string }) {
       aiAbort.current = new AbortController();
       setProgress(0);
       const { imageId, imageUrl, images, ...recipeContent } = draft;
+      let references: string[] = [];
       const content = await actions.stream(
         `/api/ai/${kind === "generate" ? "generate-recipe" : "modify-recipe"}`,
         kind === "generate"
@@ -255,6 +256,9 @@ export default function RecipeDialog({ id }: { id?: string }) {
             },
         aiAbort.current.signal,
         (partial) => setProgress(partial.length),
+        (names) => {
+          references = names;
+        },
       );
       const result = validateAiRecipe(safeParseJSON(content));
       update({
@@ -263,7 +267,12 @@ export default function RecipeDialog({ id }: { id?: string }) {
         source: kind === "generate" ? "ai" : draft.source,
       });
       setTagText(result.tags.join(", "));
-      notify("AI 已帮你填好，看看合不合口味再保存", "success");
+      notify(
+        kind === "generate" && references.length
+          ? `已参考${references.map((name) => `《${name}》`).join("、")}起草完成，看看合不合口味再保存`
+          : "AI 已帮你填好，看看合不合口味再保存",
+        "success",
+      );
     });
   }
   const deleteButton = id ? (
