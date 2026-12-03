@@ -251,32 +251,46 @@ KnowIngre/
 │   └── icons/                      # 192 / 512 / maskable / apple-touch-icon PNG
 ├── docs/screenshots/               # README 示例截图
 ├── frontend/
-│   ├── react/
-│   │   ├── App.tsx                 # 登录态、导航、范围隔离与按需加载
-│   │   ├── data.tsx                # /api/bootstrap 首屏拉取与局部状态更新
-│   │   ├── pwa.ts                  # Service Worker 注册与安装提示封装
-│   │   ├── pages/                  # 今日菜单、菜谱库、食材库存、烹饪足迹
-│   │   ├── dialogs/                # 菜谱编辑/详情、做完扣减、厨房灵感、设置中心
-│   │   ├── components/             # 照片轮播、星级评分、菜肴插画、通用控件
-│   │   └── *.test.ts               # 前端纯逻辑与组件单测
-│   ├── ai-recipe.js                # AI 菜谱返回解析与校验
-│   └── menu-readiness.js           # 备料状态派生
-├── server.ts                       # Bun HTTP 服务、鉴权与 API 路由
+│   ├── App.tsx                     # 登录态、导航、范围隔离与按需加载
+│   ├── main.tsx / login.tsx        # 主应用与独立登录页入口
+│   ├── dialog-loaders.tsx          # 弹窗按需加载
+│   ├── types.ts                    # 前端数据类型
+│   ├── styles/                     # 主站样式与独立的 login.css
+│   ├── state/                      # /api/bootstrap、对话与反馈状态
+│   ├── lib/                        # API、PWA、菜谱与备料工具及单测
+│   ├── pages/                      # 今日菜单、菜谱库、食材库存、烹饪足迹
+│   ├── components/                 # 照片轮播、星级评分、菜肴插画、通用控件
+│   └── dialogs/
+│       └── settings/              # 五个设置子面板与共享组件
+├── server.ts                       # Bun 启动入口、静态资源、CORS 与路由分发
 ├── backend/
+│   ├── auth.ts                     # JWT、账号查询与频率限制
 │   ├── database.ts                 # SQLite 建表、索引与增量迁移
 │   ├── static.ts                   # 清单白名单、内存缓存与 Brotli/Gzip 压缩
 │   ├── http.ts                     # JSON 响应自动压缩与工具函数
-│   ├── recipe-kb.ts / recipe-rag.ts# 离线中餐菜谱索引与检索
-│   ├── ai-models.ts                # AI 服务商连接校验与模型列表拉取
+│   ├── recipes.ts / recipe-images.ts # 菜谱校验、序列化与图片存储
+│   ├── cooking.ts / cook-actions.ts # 库存扣减预览与烹饪事务
+│   ├── backup.ts                   # SQLite 完整备份
+│   ├── ai-prompts.ts               # 菜谱生成、微调与厨房灵感提示词
+│   ├── recipe-kb.ts / recipe-rag.ts # 离线中餐菜谱索引与检索
+│   ├── ai-models.ts / ai-settings.ts # AI 连接校验、模型发现与配置读取
 │   ├── data/recipe-kb.json         # 内置 374 道中餐菜谱参考库
-│   └── *.test.ts                   # 静态服务、PWA、RAG 与接口测试
+│   ├── *.test.ts                   # 静态服务、PWA、RAG、数据库迁移与备份测试
+│   └── routes/
+│       ├── auth.ts / admin.ts / family.ts
+│       ├── recipes.ts / recipe-images.ts / recipe-sync.ts
+│       ├── workspace.ts / cook.ts / ai.ts / backup.ts
+│       ├── ai-models.ts / backup-recipes.ts
+│       ├── context.ts / readers.ts / history-reader.ts
+│       ├── invite-code.ts / record-id.ts
+│       └── *.test.ts / test-helpers.ts # 分域接口测试与临时数据库夹具
 ├── scripts/
 │   ├── build-recipe-kb.ts          # HowToCook 知识库构建脚本
-│   └── build-pwa-icons.ts          # PWA 多规格 PNG 图标生成脚本
-├── unit-conversion.ts              # 前后端共享的单位解析与换算规则
-├── styles.css / ui.css             # 视觉样式系统
-├── vite.config.ts / tsconfig.json
-└── server.test.ts                  # 全链路 API、事务、备份与安全测试
+│   ├── build-pwa-icons.ts          # PWA 多规格 PNG 图标生成脚本
+│   └── reset-password.ts           # 账号密码重置工具
+├── shared/
+│   └── unit-conversion.ts / unit-conversion.test.ts
+└── package.json / vite.config.ts / tsconfig.json
 ```
 
 ---
@@ -286,7 +300,3 @@ KnowIngre/
 - **前端**：React 19 · TypeScript · Vite · 原生 CSS 设计系统 · PWA
 - **后端**：Bun · SQLite（WAL 模式）· JWT · bcrypt
 - **AI 与检索**：OpenAI 兼容流式 SSE API · 本地零依赖中餐菜谱 RAG
-
----
-
-<p align="center"><sub>本项目由 <b>DeepSeek V4 Pro</b> 起步并持续迭代</sub></p>

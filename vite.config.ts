@@ -50,6 +50,7 @@ export default defineConfig({
     cssMinify: true,
     assetsInlineLimit: 0,
     rollupOptions: {
+      // Separate HTML entries keep the login stylesheet out of the app bundle.
       input: {
         app: resolve(import.meta.dirname, "index.html"),
         login: resolve(import.meta.dirname, "login.html"),

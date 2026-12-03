@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "bun"]
   },
-  "include": ["frontend/react", "vite.config.ts"]
+  "include": ["frontend", "shared", "server.ts", "vite.config.ts"]
 }

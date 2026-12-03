@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { buildCookPlan } from "./cooking";
 import { ensureArray } from "./http";
-import { formatQuantity, parseQuantity, type UnitConversionRule } from "../unit-conversion";
+import { formatQuantity, parseQuantity, type UnitConversionRule } from "../shared/unit-conversion";
 
 type Scope = { filterCol: string; extraWhere: string; ownerId: string; familyId: string | null; userId: string };
 

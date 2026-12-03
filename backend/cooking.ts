@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { calculateDeduction, ingredientNamesMatch, normalizeIngredientKey, parseQuantity, formatQuantity, type UnitConversionRule } from "../unit-conversion";
+import { calculateDeduction, ingredientNamesMatch, normalizeIngredientKey, parseQuantity, formatQuantity, type UnitConversionRule } from "../shared/unit-conversion";
 
 // ===== Helpers for cook deduction =====
 export function normalizeRecipeIngredients(ingredients: any[]): any[] {

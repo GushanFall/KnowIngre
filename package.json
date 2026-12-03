@@ -10,7 +10,7 @@
     "kb:build": "bun run scripts/build-recipe-kb.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun run build && bun test",
-    "format:check": "prettier --check frontend/react vite.config.ts tsconfig.json backend/static*.ts backend/pwa.test.ts backend/http.ts backend/recipe-kb.ts backend/recipe-rag*.ts scripts/build-recipe-kb.ts scripts/build-pwa-icons.ts public/sw.js index.html login.html package.json"
+    "format:check": "prettier --check frontend shared '!frontend/styles/styles.css' '!frontend/styles/ui.css' server.ts backend/routes backend/auth.ts backend/ai-settings.ts vite.config.ts tsconfig.json backend/static*.ts backend/pwa.test.ts backend/http.ts backend/recipe-kb.ts backend/recipe-rag*.ts scripts/build-recipe-kb.ts scripts/build-pwa-icons.ts public/sw.js index.html login.html package.json"
   },
   "dependencies": {
     "react": "^19.3.1",

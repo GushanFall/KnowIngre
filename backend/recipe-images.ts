@@ -134,3 +134,7 @@ export function expireUnusedUploads(db: Database) {
       AND ${noRecipeReferences}
   `).run();
 }
+
+export function recipeImageCandidates(row: RecipeImageColumns) {
+  return [...storedRecipeImageIds(row), row.image_id ?? ""];
+}
